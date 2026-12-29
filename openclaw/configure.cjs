@@ -92,7 +92,7 @@ if (!policy) throw new Error("Missing Composio tool policy");
 const pluginFiles = JSON.parse(Buffer.from(process.env.ASSISTANT_LOCAL_INGRESS_PLUGIN, "base64"));
 fs.mkdirSync(pairingFolder, { recursive: true, mode: 0o700 });
 fs.writeFileSync(policyFile, policy, { mode: 0o600 });
-for (const name of ["index.mjs", "openclaw.plugin.json", "package.json"]) {
+for (const name of ["index.mjs", "owner-link.mjs", "openclaw.plugin.json", "package.json"]) {
   fs.writeFileSync(path.join(pairingFolder, name), pluginFiles[name], { mode: 0o600 });
 }
 

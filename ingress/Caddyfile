@@ -21,6 +21,7 @@
 }
 
 (assistant) {
+	@operatorPairing path /_microstacks/operator-owner
 	@foreignOrigin expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != ({http.request.scheme} + "://" + {http.request.hostport})`
 	@crossSite header Sec-Fetch-Site cross-site
 
@@ -30,6 +31,7 @@
 		not header Upgrade websocket
 	}
 	route {
+		respond @operatorPairing 404
 		respond @foreignOrigin 403
 		import local_entry
 		handle {

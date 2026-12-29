@@ -31,7 +31,7 @@ class AssistantStack(unittest.TestCase):
         }
 
     def test_openclaw_is_the_root_component_and_keeps_its_state(self):
-        self.assertEqual(set(self.files), {"/", "/postgres"})
+        self.assertEqual(set(self.files), {"/", "/pgvector"})
         root = self.files["/"]
         self.assertEqual(root["path"], "/")
         self.assertEqual(root["type"], "component")
@@ -45,11 +45,12 @@ class AssistantStack(unittest.TestCase):
         ])
 
     def test_postgres_is_private_with_its_own_runtime_role_and_data_volume(self):
-        database = self.files["/postgres"]
+        database = self.files["/pgvector"]
         self.assertEqual(database["type"], "service")
+        self.assertEqual(database["name"], "pgvector")
         self.assertRegex(database["image"]["name"], r"^pgvector/pgvector@sha256:[a-f0-9]{64}$")
         self.assertEqual(database["endpoints"], [{"port": 5432, "protocol": "tcp"}])
-        self.assertEqual(database["args"], ["-ec", (ROOT / "postgres/start.sh").read_text()])
+        self.assertEqual(database["args"], ["-ec", (ROOT / "pgvector/start.sh").read_text()])
         env = environment(database)
         self.assertNotIn("POSTGRES_PASSWORD", env)
         self.assertEqual(env["POSTGRES_PASSWORD_FILE"], "/var/lib/postgresql/data/admin-password")
@@ -58,7 +59,7 @@ class AssistantStack(unittest.TestCase):
             {"type": "volume", "source": "personal-assistant-postgres-secret", "target": "/database-credentials"},
         ])
         init = base64.b64decode(env["ASSISTANT_POSTGRES_INIT"]).decode()
-        self.assertEqual(init, (ROOT / "postgres/init.sh").read_text())
+        self.assertEqual(init, (ROOT / "pgvector/init.sh").read_text())
         self.assertIn("CREATE ROLE openclaw_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE", init)
         for extension in ("unaccent", "pg_trgm", "vector"):
             self.assertIn(f"CREATE EXTENSION {extension} WITH SCHEMA public;", init)
@@ -75,6 +76,9 @@ class AssistantStack(unittest.TestCase):
         self.assertNotIn(b"model-setup", caddyfile)
         self.assertIn(b"reverse_proxy 127.0.0.1:80", caddyfile)
         self.assertIn(b"header_up -X-Forwarded-For", caddyfile)
+        self.assertIn(b"@operatorPairing path /_microstacks/operator-owner", caddyfile)
+        self.assertIn(b"respond @operatorPairing 404", caddyfile)
+        self.assertIn(b"header_up -X-Assistant-Local-Key", caddyfile)
         self.assertNotIn("ASSISTANT_PUBLIC_CADDYFILE", environment(router))
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
         self.assertEqual(components, {"/"})
@@ -85,20 +89,16 @@ class AssistantStack(unittest.TestCase):
             for volume in spec.get("volumes", []):
                 self.assertEqual(volume["type"], "volume")
 
-    def test_wildcard_ingress_uses_http_without_granting_passwordless_access(self):
+    def test_only_loopback_ingress_issues_an_automatic_pairing_grant(self):
         router = load(".stack")
         with TemporaryDirectory() as temp:
             directory = Path(temp)
-            password = directory / "password"
-            password.write_text("test-only")
             key = directory / "key"
             key.write_text("a" * 64)
             caddyfile = directory / "Caddyfile"
             script = (router["args"][1]
                       .replace("/tmp/assistant.Caddyfile", str(caddyfile))
-                      .replace("/data/assistant-ingress-password", str(password))
                       .replace("/local-ingress/key", str(key))
-                      .replace('caddy hash-password --plaintext "$(cat "$password_file")"', 'printf "%s" test-hash')
                       .replace(f'exec caddy run --config {caddyfile} --adapter caddyfile', 'exit 0'))
             for edge in ("0.0.0.0", "192.0.2.5", "127.0.0.1"):
                 with self.subTest(edge=edge):
@@ -108,12 +108,11 @@ class AssistantStack(unittest.TestCase):
                     self.assertIn("auto_https off", config)
                     self.assertNotIn("redir https://", config)
                     self.assertNotIn("issuer acme", config)
+                    self.assertNotIn("basic_auth", config)
                     if edge == "127.0.0.1":
                         self.assertIn("rewrite /_microstacks/local-owner", config)
-                        self.assertNotIn("basic_auth {", config)
                     else:
-                        self.assertIn("(http_entry) {\nbasic_auth {", config)
-                        self.assertIn("import assistant", config)
+                        self.assertIn("(http_entry) {\nimport assistant\n}", config)
                         self.assertNotIn("rewrite /_microstacks/local-owner", config)
 
     def test_native_chat_has_no_injected_provider_or_default(self):
@@ -143,7 +142,7 @@ class AssistantStack(unittest.TestCase):
         self.assertIn("exec node /app/openclaw.mjs gateway", root["args"][1])
         self.assertEqual(shlex.split(root["args"][1])[2], (ROOT / "openclaw/configure.cjs").read_text())
         bundle = json.loads(base64.b64decode(agent["ASSISTANT_LOCAL_INGRESS_PLUGIN"]))
-        for filename in ("index.mjs", "openclaw.plugin.json"):
+        for filename in ("index.mjs", "owner-link.mjs", "openclaw.plugin.json"):
             self.assertEqual(bundle[filename], (ROOT / "openclaw/local-ingress" / filename).read_text())
         self.assertNotIn("providers", json.loads(bundle["openclaw.plugin.json"]))
 

@@ -13,9 +13,9 @@ is configured by this stack.
   sign-ins and Gateway configuration. Accounts connected only through the
   old Models setup need to be connected once in OpenClaw.
 
-The Gateway uses a persistent local token and browser pairing. Access the
-dashboard on loopback as described in the [stack guide](../STACK.md).
-Do not expose the dashboard or put the token in a URL.
+The Gateway uses browser pairing. Open the dashboard on loopback, or pair
+a remote browser with the single-use link in the [stack guide](../STACK.md).
+Keep the pairing link private and do not put the persistent Gateway token in a URL.
 
 Web search uses OpenClaw's [native search settings](https://docs.openclaw.ai/tools/web).
 No search backend, workflow runner, or MCP server is required for provider

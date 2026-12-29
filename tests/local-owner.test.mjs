@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import plugin, { localOwnerEntry } from '../openclaw/local-ingress/index.mjs';
+import plugin, { localOwnerEntry, operatorOwnerEntry } from '../openclaw/local-ingress/index.mjs';
 
 const key = 'a'.repeat(64);
 const headers = {
@@ -8,16 +8,17 @@ const headers = {
   'x-assistant-local-host': '127.27.119.1',
 };
 
-test('the local ingress plugin only registers the private pairing route', () => {
+test('the ingress plugin only registers private pairing routes', () => {
   const routes = [];
   plugin.register({ registerHttpRoute(route) { routes.push(route); } });
-  assert.equal(routes.length, 1);
-  assert.equal(routes[0].path, '/_microstacks/local-owner');
-  assert.equal(routes[0].match, 'exact');
-  assert.equal(routes[0].auth, 'plugin');
+  assert.deepEqual(routes.map(({ path, match, auth }) => ({ path, match, auth })), [
+    { path: '/_microstacks/local-owner', match: 'exact', auth: 'plugin' },
+    { path: '/_microstacks/operator-owner', match: 'exact', auth: 'plugin' },
+  ]);
 });
 
-async function run({ edge = '', requestHeaders = headers, method = 'GET', readKey = async () => key } = {}) {
+async function run({ edge = '', requestHeaders = headers, method = 'GET', readKey = async () => key,
+  handler = localOwnerEntry, socket } = {}) {
   let calls = 0;
   const response = {
     headers: {},
@@ -29,10 +30,10 @@ async function run({ edge = '', requestHeaders = headers, method = 'GET', readKe
     },
     end(body) { this.body = body; },
   };
-  await localOwnerEntry({ edge, readKey, mint: async () => {
+  await handler({ edge, readKey, mint: async () => {
     calls++;
     return { token: 'one-time-grant' };
-  } })({ method, headers: requestHeaders }, response);
+  } })({ method, headers: requestHeaders, socket }, response);
   return { ...response, calls };
 }
 
@@ -51,6 +52,27 @@ test('verified local HTTP ingress returns the official one-time owner fragment, 
     gatewayUrl: 'ws://127.27.119.1',
   });
   assert.equal(result.calls, 1);
+});
+
+test('the operator command requires a same-host private request and the ingress key', async () => {
+  const socket = { remoteAddress: '10.0.3.5', localAddress: '10.0.3.5' };
+  const base = { handler: operatorOwnerEntry, edge: '0.0.0.0', method: 'POST', socket };
+  const success = await run(base);
+  assert.equal(success.status, 200);
+  assert.deepEqual(JSON.parse(success.body), { token: 'one-time-grant' });
+  assert.equal(success.headers['cache-control'], 'no-store');
+  for (const override of [
+    { method: 'GET' },
+    { socket: { ...socket, remoteAddress: '10.0.3.9' } },
+    { requestHeaders: { ...headers, origin: 'http://example.test' } },
+    { requestHeaders: { ...headers, 'sec-fetch-site': 'same-origin' } },
+    { requestHeaders: {} },
+    { requestHeaders: { ...headers, 'x-assistant-local-key': 'b'.repeat(64) } },
+  ]) {
+    const result = await run({ ...base, ...override });
+    assert.equal(result.status, 403);
+    assert.equal(result.calls, 0);
+  }
 });
 
 test('no browser grant for a public bind, untrusted host, forged headers, or missing key', async () => {

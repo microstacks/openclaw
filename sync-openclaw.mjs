@@ -21,6 +21,7 @@ block.args = ['-ec', [
 const manifest = await source('local-ingress/openclaw.plugin.json');
 const plugin = {
   'index.mjs': await source('local-ingress/index.mjs'),
+  'owner-link.mjs': await source('local-ingress/owner-link.mjs'),
   'openclaw.plugin.json': manifest,
   'package.json': JSON.stringify({ name: JSON.parse(manifest).id, version: '1.0.0', type: 'module',
     openclaw: { extensions: ['./index.mjs'] } }),
@@ -32,7 +33,7 @@ if (previous) previous.value = value;
 else block.env.push({ key, value });
 await writeFile(manifestPath, JSON.stringify(block, null, 2) + '\n');
 
-const postgresFile = name => new URL('./postgres/' + name, import.meta.url);
+const postgresFile = name => new URL('./pgvector/' + name, import.meta.url);
 const postgresSource = name => readFile(postgresFile(name), 'utf8');
 const postgres = JSON.parse(await postgresSource('.block'));
 postgres.args = ['-ec', await postgresSource('start.sh')];

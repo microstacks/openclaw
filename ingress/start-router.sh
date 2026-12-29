@@ -7,24 +7,16 @@ case "$edge" in
   *) public=1 ;;
 esac
 
-if [ "$public" -eq 1 ]; then
-  umask 077
-  password_file=/data/assistant-ingress-password
-  if [ ! -s "$password_file" ]; then
-    od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$password_file"
-  fi
-  ASSISTANT_PASSWORD_HASH=$(caddy hash-password --plaintext "$(cat "$password_file")")
-  export ASSISTANT_PASSWORD_HASH
-else
-  # Only OpenClaw can read the key used by the router's pairing route.
-  key=/local-ingress/key
-  if [ ! -s "$key" ]; then
-    pending=$(mktemp /local-ingress/key.XXXXXX)
-    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$pending"
-    chmod 0444 "$pending"
-    ln "$pending" "$key" || test -s "$key"
-    rm -f "$pending"
-  fi
+# Shared only by Caddy and OpenClaw. Public requests never receive this key.
+key=/local-ingress/key
+if [ ! -s "$key" ]; then
+  pending=$(mktemp /local-ingress/key.XXXXXX)
+  od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$pending"
+  chmod 0444 "$pending"
+  ln "$pending" "$key" || test -s "$key"
+  rm -f "$pending"
+fi
+if [ "$public" -eq 0 ]; then
   ASSISTANT_LOCAL_KEY=$(cat "$key")
   case "$ASSISTANT_LOCAL_KEY" in
     ''|*[!0-9a-f]*) echo 'Invalid local browser handoff key.' >&2; exit 1 ;;
@@ -45,7 +37,8 @@ fi
   printf '%s\n' '}'
   printf '%s\n' '(http_entry) {'
   if [ "$public" -eq 1 ]; then
-    printf '%s\n' 'basic_auth {' 'openclaw {$ASSISTANT_PASSWORD_HASH}' '}' 'import assistant'
+    # OpenClaw authenticates remote browsers after native device pairing.
+    printf '%s\n' 'import assistant'
   else
     printf '%s\n' \
       '@loopback expression `{http.request.host}.matches("^(localhost|::1|127[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3})$")`' \

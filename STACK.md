@@ -8,7 +8,7 @@ Google Calendar are optional connections through Composio MCP.
 ```text
 Caddy router
 `-- OpenClaw (root component)
-    `-- PostgreSQL (private state and session database)
+    `-- pgvector (private PostgreSQL 17 state and session database)
 ```
 
 ## Deploy
@@ -40,33 +40,24 @@ Open `http://PUBLIC_IPV4` or a DNS name that points to the host. Only TCP port
 not encrypt credentials or chat traffic; use it on a trusted network or
 restrict port 80 to your own IP at the firewall.
 
-Non-loopback deployments require HTTP basic authentication before opening
-OpenClaw. The user is `openclaw`.
-Read the generated password privately from
-`/data/assistant-ingress-password` in the router container. The
-`personal-assistant-ingress` volume preserves it across redeployments. This is
-separate from OpenClaw's Gateway secret.
+For a new browser, run this on the Droplet to issue a single-use OpenClaw
+pairing link. Use the exact HTTP address you will open in the browser.
+
+```sh
+SERVICE=$(sudo docker service ls --filter 'label=com.microstacks.vector.map=personal-assistant.microstacks.local' --filter 'label=com.microstacks.block.path=/' --filter 'label=com.microstacks.block.type=component' --format '{{.Name}}')
+TASK=$(sudo docker ps --filter "label=com.docker.swarm.service.name=$SERVICE" --format '{{.ID}}')
+sudo docker exec -u node "$TASK" node /home/node/.openclaw/policies/microstacks-local-ingress/owner-link.mjs http://DROPLET_IP
+```
+
+Open the printed link privately. On subsequent visits, use the plain address:
+the same browser profile reconnects without a username, password, or Gateway
+secret. Generate a new link for a different browser profile.
 
 ## First Connection
 
 Open the assistant at the deployed URL. In OpenClaw, go to **Settings >
 Models > Add account**, choose **OpenAI** and its **Codex** sign-in option,
 then select a model in Chat. See [provider connections](docs/provider-connections.md).
-
-For a **public** browser connection, read the Gateway token in a private
-terminal and enter it in OpenClaw's **Gateway secret** field. Do not share the
-token. On Mac, point Docker to the Sandbox API shown by `stack info`.
-
-```sh
-SERVICE=$(sudo docker service ls --filter 'label=com.microstacks.vector.map=personal-assistant.microstacks.local' --filter 'label=com.microstacks.block.path=/' --filter 'label=com.microstacks.block.type=component' --format '{{.Name}}')
-TASK=$(sudo docker ps --filter "label=com.docker.swarm.service.name=$SERVICE" --format '{{.ID}}')
-sudo docker exec -it -u node "$TASK" openclaw gateway auth-token --show
-```
-
-When the browser requests pairing, use the matching request ID shown by
-`sudo docker exec -it -u node "$TASK" openclaw devices list` and approve it
-with `sudo docker exec -it -u node "$TASK" openclaw devices approve REQUEST_ID`.
-Reconnect in the same browser. Pairing and provider sign-in are separate.
 
 ## Connect Calendar and Gmail
 
@@ -103,11 +94,12 @@ a workflow editor.
 
 ## Database
 
-New installations use PostgreSQL for OpenClaw state, chat history, and
-supported plugins. The database is a private dependency on port 5432. It
+New installations use the `pgvector` block for OpenClaw state, chat history,
+and supported plugins. It runs PostgreSQL 17 on private port 5432 and
 generates separate database administrator and runtime credentials, and
-installs `unaccent`, `pg_trgm`, and `vector`. No database password is needed
-at deployment time.
+installs `unaccent`, `pg_trgm`, and `vector`. With an embedding provider,
+OpenClaw can use that same database for semantic memory search. No separate
+vector database or database password is needed at deployment time.
 
 Keep both the `personal-assistant-postgres` and `personal-assistant-agent`
 volumes. The agent volume still holds the workspace, local configuration,

@@ -5,7 +5,15 @@ import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
 const localOwnerPath = '/_microstacks/local-owner';
+const operatorOwnerPath = '/_microstacks/operator-owner';
 const hexKey = /^[a-f0-9]{64}$/;
+const readIngressKey = () => readFile('/local-ingress/key', 'utf8');
+
+async function validClaim(claim, readKey) {
+  const key = await readKey().catch(() => '');
+  return typeof claim === 'string' && hexKey.test(claim) && hexKey.test(key) &&
+    timingSafeEqual(Buffer.from(claim), Buffer.from(key));
+}
 
 function localSocket(authority) {
   if (typeof authority !== 'string' || !/^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?$/.test(authority)) return;
@@ -24,7 +32,7 @@ async function mintOwnerGrant() {
 }
 
 export function localOwnerEntry({ edge = process.env['com.microstacks.edge.address'] ?? '',
-  readKey = () => readFile('/local-ingress/key', 'utf8'), mint = mintOwnerGrant } = {}) {
+  readKey = readIngressKey, mint = mintOwnerGrant } = {}) {
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -33,12 +41,9 @@ export function localOwnerEntry({ edge = process.env['com.microstacks.edge.addre
       res.writeHead(404).end();
       return true;
     }
-    const claim = req.headers['x-assistant-local-key'];
     const socket = localSocket(req.headers['x-assistant-local-host']);
-    const key = await readKey().catch(() => '');
     if (req.method !== 'GET' || req.headers['sec-fetch-site'] === 'cross-site' || !socket ||
-        typeof claim !== 'string' || !hexKey.test(claim) || !hexKey.test(key) ||
-        !timingSafeEqual(Buffer.from(claim), Buffer.from(key))) {
+        !(await validClaim(req.headers['x-assistant-local-key'], readKey))) {
       res.writeHead(403).end();
       return true;
     }
@@ -59,10 +64,33 @@ export function localOwnerEntry({ edge = process.env['com.microstacks.edge.addre
   };
 }
 
+// Called by the operator inside the Gateway container, never routed by Caddy.
+export function operatorOwnerEntry({ readKey = readIngressKey, mint = mintOwnerGrant } = {}) {
+  return async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const peer = req.socket?.remoteAddress;
+    if (req.method !== 'POST' || req.headers.origin || req.headers['sec-fetch-site'] ||
+        !peer || peer !== req.socket.localAddress ||
+        !(await validClaim(req.headers['x-assistant-local-key'], readKey))) {
+      res.writeHead(403).end();
+      return true;
+    }
+    try {
+      const { token } = await mint();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ token }));
+    } catch {
+      res.writeHead(503).end('OpenClaw browser pairing is not ready.');
+    }
+    return true;
+  };
+}
+
 export default {
   id: 'microstacks-local-ingress',
   name: 'Microstacks Local Ingress',
   register(api) {
     api.registerHttpRoute({ path: localOwnerPath, match: 'exact', auth: 'plugin', handler: localOwnerEntry() });
+    api.registerHttpRoute({ path: operatorOwnerPath, match: 'exact', auth: 'plugin', handler: operatorOwnerEntry() });
   },
 };
