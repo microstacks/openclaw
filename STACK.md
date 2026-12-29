@@ -15,21 +15,53 @@ Caddy router
 
 ## Deploy
 
-On a Mac with Sandbox, deploy directly from GitHub. Keep the operator UI
-private; do not bind it to `0.0.0.0`.
+On a Mac with Sandbox, deploy directly from GitHub:
 
 ```sh
-stack deploy github.com/microstacks/personal-assistant 127.0.0.1
+stack deploy github.com/microstacks/personal-assistant
 ```
 
-The browser origin is `http://127.0.0.1`. On a remote host, use a private SSH
-forward that preserves this local origin rather than exposing the dashboard.
+Open the assigned loopback IP. On a Mac, find it with
+`dscacheutil -q host -a name personal-assistant.microstacks.local`. Use the
+numeric IP, not the `.local` name, for HTTP. To use a fixed loopback address,
+pass `127.0.0.1` as the deploy target.
+
+## Public Access
+
+For direct Ubuntu access, a public IPv4 target can be supplied instead of
+`0.0.0.0`:
+
+```sh
+stack deploy github.com/microstacks/personal-assistant PUBLIC_IPV4
+```
+
+Open `https://PUBLIC_IPV4`. Caddy requests a short-lived Let's Encrypt
+certificate for a public IP. The address must belong to the Ubuntu host and
+ports 80 and 443 must be reachable. For a public DNS name, use a name pointing
+to the host and configure it as described below.
+
+For a wildcard deployment (`0.0.0.0`), configure a public HTTPS host because
+the bind address does not identify a browser origin. Set
+`ASSISTANT_PUBLIC_HOST` in the router's `.stack` before deploying a local
+checkout, or write the public IP or DNS name into
+`/data/assistant-public-host` in the existing Caddy router container and
+restart that service. Set the host without a URL scheme or port. HTTP on
+other non-loopback hosts is refused. On a private network you can opt into
+Caddy's internal TLS with `ASSISTANT_TLS_MODE=internal`, but your browser
+must trust that deployment's CA.
+
+The wildcard listener and public HTTPS route require HTTP basic
+authentication before opening Models or OpenClaw. The user is `openclaw`.
+Read the generated password privately from
+`/data/assistant-ingress-password` in the router container. It is stored with
+the TLS state in the `personal-assistant-ingress` volume. This is separate
+from OpenClaw's Gateway secret.
 
 ## First Connection
 
-Open [the assistant](http://127.0.0.1/). Caddy checks Models first. When no
-connection is available, it sends the browser to
-[Models setup](http://127.0.0.1/model-setup). Approve the ChatGPT device sign-in,
+Open the assistant at the deployed URL. Caddy checks Models first. When no
+connection is available, it sends the browser to `/model-setup`.
+Approve the ChatGPT device sign-in,
 or run an OpenAI-compatible local server such as Ollama on the edge host at
 port `11434`. Once Models is ready, Caddy opens OpenClaw. Choose an available
 model in the chat picker.

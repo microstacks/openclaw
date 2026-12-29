@@ -1,0 +1,44 @@
+(canonical) {
+	header_up Host 127.0.0.1
+	header_up Origin http://127.0.0.1
+	header_up X-Forwarded-Host 127.0.0.1
+	header_up -Authorization
+}
+
+(assistant) {
+	@foreignOrigin expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != ({http.request.scheme} + "://" + {http.request.hostport})`
+
+	@entry {
+		method GET
+		path /
+		not header Upgrade websocket
+	}
+	@setup path /model-setup /model-setup/*
+	route {
+		respond @foreignOrigin 403
+		handle @setup {
+			reverse_proxy 127.0.0.1:80 {
+				import canonical
+			}
+		}
+		handle {
+			forward_auth @entry 127.0.0.1:80 {
+				uri /model-setup/ready
+				import canonical
+			}
+			reverse_proxy 127.0.0.1:80 {
+				rewrite /openclaw{uri}
+				import canonical
+			}
+		}
+	}
+}
+
+:80 {
+	@loopback expression `{http.request.host}.matches("^(localhost|::1|127[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3})$")`
+	handle @loopback {
+		import loopback_auth
+		import assistant
+	}
+	import public_http
+}

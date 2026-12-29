@@ -1,6 +1,7 @@
 # Copyright 2026 Infranet Technologies, PBC
 # Author: Ashish Thakwani
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -40,9 +41,15 @@ class AssistantStack(unittest.TestCase):
         ])
         self.assertEqual(self.files["/openclaw/models"]["type"], "service")
 
-    def test_only_the_router_exposes_a_port(self):
+    def test_only_the_router_exposes_ingress_ports(self):
         router = load(".stack")
-        self.assertEqual(router["endpoints"], [{"port": 80, "protocol": "tcp"}])
+        self.assertEqual(router["endpoints"], [{"port": port, "protocol": "tcp"} for port in (80, 443)])
+        self.assertEqual(router["args"], ["-ec", (ROOT / "ingress/start-router.sh").read_text()])
+        for key, filename in {
+            "ASSISTANT_CADDYFILE": "Caddyfile",
+            "ASSISTANT_PUBLIC_CADDYFILE": "public.Caddyfile",
+        }.items():
+            self.assertEqual(base64.b64decode(environment(router)[key]), (ROOT / "ingress" / filename).read_bytes())
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
         self.assertEqual(components, {"/", "/openclaw"})
         for spec in self.files.values():

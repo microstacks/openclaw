@@ -78,7 +78,7 @@ test('checked-in stack gates setup and streams and round-trips tools on its priv
   assert.equal((await manifest('setup-models/.block')).link, '../openclaw/models');
   assert.deepEqual((await manifest('setup-models/.block')).endpoints.map(e => e.port), [8788]);
   assert.equal((await manifest('.block')).args.at(-1), '127.0.0.1:18191');
-  assert.match((await manifest('.stack')).env.find(e => e.key === 'ASSISTANT_CADDYFILE').value,
+  assert.match(Buffer.from((await manifest('.stack')).env.find(e => e.key === 'ASSISTANT_CADDYFILE').value, 'base64').toString(),
     /forward_auth @entry 127\.0\.0\.1:80 \{\s+uri \/model-setup\/ready/);
 
   const bundle = modelsBlock.env.find(e => e.key === 'ASSISTANT_MODELS_BUNDLE').value;

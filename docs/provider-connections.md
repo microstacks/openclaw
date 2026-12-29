@@ -3,7 +3,7 @@
 # Provider Connections in OpenClaw
 
 The router checks Models before opening OpenClaw. Use
-`http://127.0.0.1/model-setup` to connect ChatGPT or run a local
+`/model-setup` on the deployment's browser URL to connect ChatGPT or run a local
 OpenAI-compatible inference server on the edge host at port `11434`.
 There is no metered API fallback.
 
