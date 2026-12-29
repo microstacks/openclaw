@@ -6,19 +6,20 @@
     "version": "2"
   },
   "command": [
-    "caddy"
+    "/bin/sh"
   ],
   "args": [
-    "reverse-proxy",
-    "--from",
-    ":80",
-    "--to",
-    "127.0.0.1:80"
+    "-ec",
+    "printf \"%s\\n\" \"$ASSISTANT_CADDYFILE\" > /tmp/assistant.Caddyfile; exec caddy run --config /tmp/assistant.Caddyfile --adapter caddyfile"
   ],
   "env": [
     {
       "key": "com.microstacks.block.bind",
       "value": "true"
+    },
+    {
+      "key": "ASSISTANT_CADDYFILE",
+      "value": ":80 {\n\t@entry {\n\t\tmethod GET\n\t\tpath /\n\t\tnot header Upgrade websocket\n\t}\n\t@setup path /model-setup /model-setup/*\n\thandle @setup {\n\t\treverse_proxy 127.0.0.1:80\n\t}\n\thandle {\n\t\tforward_auth @entry 127.0.0.1:80 {\n\t\t\turi /model-setup/ready\n\t\t}\n\t\treverse_proxy 127.0.0.1:80 {\n\t\t\trewrite /openclaw{uri}\n\t\t}\n\t}\n}"
     }
   ],
   "endpoints": [

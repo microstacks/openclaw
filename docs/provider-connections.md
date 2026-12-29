@@ -2,20 +2,18 @@
 
 # Provider Connections in OpenClaw
 
-Connect the browser to the private Gateway before configuring a provider.
-A fresh stack does not preselect a model. Use the native first-run Models
-page, or open **Settings > Models** on an existing deployment.
+The router checks Models before opening OpenClaw. Use
+`http://127.0.0.1/model-setup` to connect ChatGPT or run a local
+OpenAI-compatible inference server on the edge host at port `11434`.
+There is no metered API fallback.
 
-- Add OpenAI, Anthropic, Gemini, or Grok through the methods offered by
-  [OpenClaw's provider UI](https://docs.openclaw.ai/concepts/model-providers/control-ui-and-keys).
-  Account sign-in and API keys can use different billing arrangements.
 - Select a model in Chat or New Session. This changes that chat, not the
   agent's default for other sessions.
-- Keep the agent volume across redeployments. It contains both provider
-  credentials and the private Gateway configuration.
+- Keep the Models and agent volumes across redeployments. Models stores
+  its own provider session; the agent stores the Gateway configuration.
 
 The Gateway uses a persistent local token and browser pairing. Access the
-dashboard over the SSH tunnel described in the [stack guide](../STACK.md).
+dashboard on loopback as described in the [stack guide](../STACK.md).
 Do not expose the dashboard or put the token in a URL.
 
 Web search uses OpenClaw's [native search settings](https://docs.openclaw.ai/tools/web).

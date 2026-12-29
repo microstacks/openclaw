@@ -12,7 +12,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-HOSTED = ["openai/*", "anthropic/*", "google/*", "xai/*"]
+MODELS = ["microstacks-models/*"]
 
 
 def load(path):
@@ -30,33 +30,35 @@ class AssistantStack(unittest.TestCase):
             for f in ROOT.rglob(".block")
         }
 
-    def test_openclaw_has_no_external_blocks_and_keeps_its_state(self):
-        self.assertEqual(set(self.files), {"/"})
-        self.assertEqual(self.files["/"]["path"], "/")
-        self.assertNotIn("link", self.files["/"])
-        self.assertEqual(self.files["/"]["volumes"], [
+    def test_openclaw_has_a_private_models_dependency_and_keeps_its_state(self):
+        self.assertEqual(set(self.files), {"/", "/openclaw", "/openclaw/models", "/setup-models"})
+        self.assertEqual(self.files["/openclaw"]["path"], "/openclaw")
+        self.assertNotIn("link", self.files["/openclaw"])
+        self.assertEqual(self.files["/openclaw"]["volumes"], [
             {"type": "volume", "source": "personal-assistant-agent", "target": "/home/node"},
+            {"type": "volume", "source": "personal-assistant-models-link", "target": "/models-link", "readOnly": True},
         ])
+        self.assertEqual(self.files["/openclaw/models"]["type"], "service")
 
     def test_only_the_router_exposes_a_port(self):
         router = load(".stack")
         self.assertEqual(router["endpoints"], [{"port": 80, "protocol": "tcp"}])
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
-        self.assertEqual(components, {"/"})
+        self.assertEqual(components, {"/", "/openclaw"})
         for spec in self.files.values():
             for endpoint in spec["endpoints"]:
                 self.assertFalse(endpoint.get("router"))
             for volume in spec.get("volumes", []):
                 self.assertEqual(volume["type"], "volume")
 
-    def test_native_chat_uses_only_hosted_providers(self):
-        root = self.files["/"]
+    def test_native_chat_uses_only_the_private_models_provider(self):
+        root = self.files["/openclaw"]
         agent = environment(root)
         config = json.loads(agent["ASSISTANT_OPENCLAW_CONFIG"])
         defaults = config["agents"]["defaults"]
-        self.assertEqual(list(defaults["models"]), HOSTED)
-        self.assertEqual(defaults["modelPolicy"]["allow"], HOSTED)
-        self.assertNotIn("model", defaults)  # Allow OpenClaw's first-run provider setup.
+        self.assertEqual(list(defaults["models"]), MODELS)
+        self.assertEqual(defaults["modelPolicy"]["allow"], MODELS)
+        self.assertNotIn("model", defaults)  # Pick from the installed Models catalog.
         self.assertNotIn("models", config)
         self.assertNotIn("/model", self.files)
         self.assertNotIn("/agent", self.files)
@@ -64,21 +66,21 @@ class AssistantStack(unittest.TestCase):
         self.assertNotIn("com.microstacks.require.endpoint", agent)
         self.assertNotIn("ASSISTANT_PROVIDER_BRIDGE", agent)
         self.assertNotIn("OPENCLAW_GATEWAY_TOKEN", agent)
-        self.assertRegex(root["image"]["name"], r"^ghcr\.io/openclaw/openclaw@sha256:[a-f0-9]{64}$")
+        self.assertRegex(root["image"]["name"], r"^openclaw/openclaw@sha256:[a-f0-9]{64}$")
         self.assertEqual(config["gateway"]["bind"], "lan")
         self.assertEqual(config["gateway"]["auth"], {"mode": "token"})
         self.assertEqual(root["endpoints"], [{"port": config["gateway"]["port"], "virtual": 80, "protocol": "tcp"}])
         self.assertTrue(config["gateway"]["controlUi"]["enabled"])
         self.assertEqual(config["gateway"]["controlUi"]["allowedOrigins"],
-                         ["http://127.0.0.1:8080", "http://localhost:8080"])
+                         ["http://127.0.0.1"])
         self.assertFalse(config["gateway"]["http"]["endpoints"]["chatCompletions"]["enabled"])
         self.assertIn("exec node /app/openclaw.mjs gateway", root["args"][1])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for config migration tests")
-    def test_hosted_config_preserves_existing_accounts_and_models(self):
-        command = shlex.split(self.files["/"]["args"][1])
+    def test_models_config_preserves_accounts_and_drops_old_fallbacks(self):
+        command = shlex.split(self.files["/openclaw"]["args"][1])
         self.assertEqual(command[:2], ["node", "-e"])
-        env = dict(os.environ, **environment(self.files["/"]), BIND_ADDRESS="127.0.0.1")
+        env = dict(os.environ, **environment(self.files["/openclaw"]), BIND_ADDRESS="127.0.0.1")
         with TemporaryDirectory() as directory:
             settings = Path(directory) / "openclaw.json"
 
@@ -94,7 +96,8 @@ class AssistantStack(unittest.TestCase):
             self.assertEqual(seeded["gateway"]["trustedProxies"], [])
             policy = settings.parent / "policies/assistant-composio-policy.mjs"
             self.assertEqual(policy.read_text(), env["ASSISTANT_COMPOSIO_POLICY"])
-            self.assertEqual(seeded["plugins"]["load"]["paths"], [str(policy)])
+            self.assertEqual(seeded["plugins"]["load"]["paths"],
+                             [str(policy), str(policy.parent / "microstacks-models")])
             token = seeded["gateway"]["auth"]["token"]
             self.assertRegex(token, r"^[a-f0-9]{64}$")
             self.assertEqual(startup()["gateway"]["auth"]["token"], token)
@@ -120,13 +123,13 @@ class AssistantStack(unittest.TestCase):
             }))
             migrated = startup()
             self.assertEqual(migrated["auth"], auth)
-            self.assertEqual(migrated["models"]["providers"], {"google": {}})
+            self.assertEqual(migrated["models"]["providers"], {})
             self.assertNotIn("model", migrated["agents"]["defaults"])
             self.assertNotIn("heartbeat", migrated["agents"]["defaults"])
-            self.assertEqual(list(migrated["agents"]["defaults"]["models"]), HOSTED)
+            self.assertEqual(list(migrated["agents"]["defaults"]["models"]), MODELS)
             main = migrated["agents"]["entries"]["main"]
-            self.assertEqual(main["model"], {"primary": "google/gemini-test", "fallbacks": []})
-            self.assertEqual(main["modelPolicy"]["allow"], HOSTED)
+            self.assertNotIn("model", main)
+            self.assertEqual(main["modelPolicy"]["allow"], MODELS)
             self.assertNotIn("model", main["subagents"])
             self.assertTrue(migrated["gateway"]["controlUi"]["enabled"])
             self.assertIn("web_search", migrated["tools"]["allow"])
@@ -148,13 +151,13 @@ class AssistantStack(unittest.TestCase):
             self.assertEqual(startup(), migrated, "preserve independently configured MCP connections")
 
     def test_composio_uses_hosted_oauth_and_only_required_meta_tools(self):
-        config = json.loads(environment(self.files["/"])["ASSISTANT_OPENCLAW_CONFIG"])
+        config = json.loads(environment(self.files["/openclaw"])["ASSISTANT_OPENCLAW_CONFIG"])
         server = config["mcp"]["servers"]["composio"]
         self.assertEqual(server["url"], "https://connect.composio.dev/mcp")
         self.assertEqual(server["transport"], "streamable-http")
         self.assertEqual(server["auth"], "oauth")
         self.assertNotIn("headers", server)
-        self.assertEqual(config["gateway"]["publicOrigin"], "http://127.0.0.1:8080")
+        self.assertEqual(config["gateway"]["publicOrigin"], "http://127.0.0.1")
         self.assertEqual(set(server["toolFilter"]["include"]), {
             "COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS",
             "COMPOSIO_MANAGE_CONNECTIONS", "COMPOSIO_MULTI_EXECUTE_TOOL",
@@ -162,7 +165,7 @@ class AssistantStack(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for tool policy tests")
     def test_composio_policy_blocks_mutations_and_bypass_tools(self):
-        env = dict(os.environ, **environment(self.files["/"]))
+        env = dict(os.environ, **environment(self.files["/openclaw"]))
         subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const code = Buffer.from(process.env.ASSISTANT_COMPOSIO_POLICY).toString("base64");
@@ -195,15 +198,14 @@ assert.equal(call("COMPOSIO_MULTI_EXECUTE_TOOL", {
 """], env=env, check=True, capture_output=True, text=True)
 
     def test_agent_tools_stay_within_the_workspace_and_public_web(self):
-        config = json.loads(environment(self.files["/"])["ASSISTANT_OPENCLAW_CONFIG"])
+        config = json.loads(environment(self.files["/openclaw"])["ASSISTANT_OPENCLAW_CONFIG"])
         tools = config["tools"]
         self.assertEqual(set(tools["allow"]), {"ls", "read", "write", "edit", "web_fetch", "web_search"})
         self.assertEqual(tools["deny"], ["apply_patch"])
         self.assertTrue(tools["fs"]["workspaceOnly"])
         self.assertEqual(tools["exec"]["mode"], "deny")
         self.assertFalse(tools["elevated"]["enabled"])
-        self.assertEqual(config["agents"]["defaults"]["models"]["openai/*"],
-                         {"agentRuntime": {"id": "openclaw"}})
+        self.assertEqual(config["agents"]["defaults"]["models"], {"microstacks-models/*": {}})
         self.assertFalse(config["gateway"]["terminal"]["enabled"])
         self.assertFalse(config["browser"]["enabled"])
 

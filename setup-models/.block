@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "path": "/setup-models",
+  "name": "setup-models",
+  "rank": 2,
+  "image": {
+    "name": "microstacks/models-codex@sha256:d78329252b3e923227298e67ef0fd3fbc50ebd92d9c411f1c84e7f054f5b4d62"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "link": "../openclaw/models",
+  "endpoints": [
+    {
+      "port": 8788,
+      "virtual": 18191,
+      "protocol": "tcp"
+    }
+  ]
+}

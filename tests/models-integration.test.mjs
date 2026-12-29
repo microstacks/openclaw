@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
-import { modelsProvider } from '../models-profile/provider.mjs';
+import { modelsProvider } from '../models-integration/provider.mjs';
 
 const exec = promisify(execFile);
 const key = '2'.repeat(64);
@@ -50,18 +50,11 @@ function toolCall(choices) {
 }
 const text = choices => choices.map(choice => choice.delta?.content ?? '').join('');
 
-test('generated profile discovers, streams and round-trips tools on local and ChatGPT routes only', async t => {
+test('checked-in stack gates setup and streams and round-trips tools on its private Models dependency', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'assistant-models-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  let profile = process.env.MODELS_PROFILE;
-  if (!profile) {
-    assert.ok(process.env.MODELS_SOURCE, 'Set MODELS_SOURCE to the Models repository.');
-    profile = join(directory, 'profile');
-    await exec(process.execPath, [fileURLToPath(new URL('../prepare-models.mjs', import.meta.url)), profile,
-      process.env.MODELS_SOURCE, '--ollama', '--origin', 'http://127.0.0.1']);
-  }
-  const manifest = async file => JSON.parse(await readFile(join(profile, file), 'utf8'));
-  const root = await manifest('.block');
+  const manifest = async file => JSON.parse(await readFile(new URL('../' + file, import.meta.url), 'utf8'));
+  const root = await manifest('openclaw/.block');
   const env = Object.fromEntries(root.env.map(({ key, value }) => [key, value]));
   assert.match(root.hash, /^[a-f0-9]{32}$/);
   assert.deepEqual(JSON.parse(env.ASSISTANT_OPENCLAW_CONFIG).agents.defaults.modelPolicy.allow, ['microstacks-models/*']);
@@ -73,24 +66,26 @@ test('generated profile discovers, streams and round-trips tools on local and Ch
     models: { mode: 'replace', providers: { 'microstacks-models': { baseUrl: 'https://api.openai.com/v1' } } } }));
   await exec(process.execPath, ['-e', startup, settings], { env: { ...process.env, ...env } });
   const config = JSON.parse(await readFile(settings, 'utf8'));
-  const browserOrigin = (await manifest('model-backend/.block')).env.find(e => e.key === 'ASSISTANT_MODELS_ORIGIN').value;
-  if (!process.env.MODELS_PROFILE) assert.equal(browserOrigin, 'http://127.0.0.1');
+  const modelsBlock = await manifest('openclaw/models/.block');
+  const browserOrigin = modelsBlock.env.find(e => e.key === 'ASSISTANT_MODELS_ORIGIN').value;
+  assert.equal(browserOrigin, 'http://127.0.0.1');
   assert.equal(config.gateway.publicOrigin, browserOrigin);
   assert.deepEqual(config.gateway.controlUi.allowedOrigins, [browserOrigin]);
   assert.equal(config.gateway.auth.token, 'existing');
   assert.equal(config.agents.defaults.model, undefined);
   assert.deepEqual(config.agents.entries.main.model.fallbacks, []);
   assert.equal(config.models.providers['microstacks-models'], undefined);
-  assert.equal((await manifest('model-setup/backend/.block')).link, '../../model-backend');
-  assert.equal((await manifest('model-setup/.block')).args.at(-1), '127.0.0.1:18191');
-  assert.equal((await manifest('model-backend/ollama/.block')).env.find(e => e.key === 'OLLAMA_NO_CLOUD').value, '1');
+  assert.equal((await manifest('setup-models/.block')).link, '../openclaw/models');
+  assert.deepEqual((await manifest('setup-models/.block')).endpoints.map(e => e.port), [8788]);
+  assert.equal((await manifest('.block')).args.at(-1), '127.0.0.1:18191');
+  assert.match((await manifest('.stack')).env.find(e => e.key === 'ASSISTANT_CADDYFILE').value,
+    /forward_auth @entry 127\.0\.0\.1:80 \{\s+uri \/model-setup\/ready/);
 
-  const bundle = (await manifest('model-backend/.block')).env.find(e => e.key === 'ASSISTANT_MODELS_BUNDLE').value;
+  const bundle = modelsBlock.env.find(e => e.key === 'ASSISTANT_MODELS_BUNDLE').value;
   const files = JSON.parse(gunzipSync(Buffer.from(bundle, 'base64')));
   for (const [name, contents] of Object.entries(files)) await writeFile(join(directory, name), contents);
   const imported = name => import(pathToFileURL(join(directory, name)));
-  const { assistantModels, connectionKey } = await imported('assistant-models.mjs');
-  const { createLocalConnect } = await imported('local-connect.mjs');
+  const { assistantModels, connectionKey, createAssistantSetup } = await imported('assistant-models.mjs');
   const tokenFile = join(directory, 'auth-key');
   const generatedKey = await connectionKey(tokenFile);
   assert.match(generatedKey, /^[a-f0-9]{64}$/);
@@ -100,21 +95,35 @@ test('generated profile discovers, streams and round-trips tools on local and Ch
   await writeFile(join(directory, 'account', 'auth.json'), '{}');
   const chatgpt = createCodexDevice({ directory, local: true, binary: process.execPath, binaryArgs: [fixture] });
   t.after(() => chatgpt.shutdown());
-  const setup = createLocalConnect({ origin: browserOrigin, chatgpt, connect: '/model-setup' }).listen(0, '127.0.0.1');
+  let planConnected = false;
+  let localAvailable = false;
+  const setup = createAssistantSetup({ origin: browserOrigin,
+    chatgpt: { localStatus: async () => ({ connected: planConnected, status: 'idle' }) },
+    fetcher: async () => Response.json({ data: localAvailable ? [{ id: 'qwen' }] : [] }),
+  }).listen(0, '127.0.0.1');
   await once(setup, 'listening');
   t.after(() => { setup.closeAllConnections(); setup.close(); });
-  const setupResponse = await new Promise((resolve, reject) => {
-    get(`http://127.0.0.1:${setup.address().port}/model-setup`, { headers: { Host: new URL(browserOrigin).host } }, response => {
+  const browse = path => new Promise((resolve, reject) => {
+    get(`http://127.0.0.1:${setup.address().port}${path}`, { headers: { Host: new URL(browserOrigin).host } }, response => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', chunk => { body += chunk; });
-      response.on('end', () => resolve({ status: response.statusCode, body }));
+      response.on('end', () => resolve({ status: response.statusCode, location: response.headers.location, body }));
       response.on('error', reject);
     }).on('error', reject);
   });
+  const needSetup = await browse('/model-setup/ready');
+  assert.equal(needSetup.status, 303);
+  assert.equal(needSetup.location, '/model-setup');
+  const setupResponse = await browse('/model-setup');
   assert.equal(setupResponse.status, 200);
-  assert.match(setupResponse.body, /action="\/model-setup\/disconnect"/);
-  assert.doesNotMatch(setupResponse.body, /action="\/models\/connect\//);
+  assert.match(setupResponse.body, /action="\/model-setup\/start"/);
+  assert.doesNotMatch(setupResponse.body, /Continue without a model|API key/);
+  planConnected = true;
+  assert.equal((await browse('/model-setup/ready')).status, 204);
+  planConnected = false;
+  localAvailable = true;
+  assert.equal((await browse('/model-setup/ready')).status, 204);
   const upstream = [];
   let offline = false;
   const liveOllama = process.env.MODELS_LIVE_OLLAMA;

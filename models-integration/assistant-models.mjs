@@ -85,7 +85,15 @@ export async function serveAssistantModels(env) {
   const bind = env.BIND_ADDRESS || '127.0.0.1';
   const chatgpt = createCodexDevice({ directory: '/models-state/codex', local: true,
     binary: '/opt/models-codex/node_modules/.bin/codex', localConnectPath: '/model-setup' });
-  createLocalConnect({ origin: env.ASSISTANT_MODELS_ORIGIN, chatgpt, connect: '/model-setup' }).listen(8788, bind);
+  createAssistantSetup({ origin: env.ASSISTANT_MODELS_ORIGIN, chatgpt,
+    hostPort: Number(env.ASSISTANT_HOST_MODEL_PORT || 11434) }).listen(8788, bind);
   assistantModels({ key, chatgpt, ollama: env.ASSISTANT_BUNDLED_OLLAMA === '1',
     hostPort: Number(env.ASSISTANT_HOST_MODEL_PORT || 11434) }).listen(8789, bind);
+}
+
+export function createAssistantSetup({ origin, chatgpt, hostPort = 11434, fetcher = fetch }) {
+  const local = localHostModels(fetcher, hostPort);
+  return createLocalConnect({ origin, chatgpt, connect: '/model-setup', onboarding: {
+    localReady: async () => (await local.snapshot()).some(({ models }) => models.length > 0),
+  } });
 }
