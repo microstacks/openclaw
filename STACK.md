@@ -8,9 +8,9 @@ connections through Composio MCP.
 
 ```text
 Caddy router
-|-- Models setup (browser route)
-`-- OpenClaw
-    `-- Models (private inference)
+`-- Assistant (browser routes)
+    `-- OpenClaw (private Gateway)
+        `-- Models (private inference)
 ```
 
 ## Deploy
@@ -24,7 +24,10 @@ stack deploy github.com/microstacks/personal-assistant
 Open the assigned loopback IP. On a Mac, find it with
 `dscacheutil -q host -a name personal-assistant.microstacks.local`. Use the
 numeric IP, not the `.local` name, for HTTP. To use a fixed loopback address,
-pass `127.0.0.1` as the deploy target.
+pass `127.0.0.1` as the deploy target. A loopback deployment uses plain HTTP.
+Open the root URL after connecting a model: the router supplies a one-time
+OpenClaw browser pairing grant. No password, Gateway token, or terminal
+pairing command is needed.
 
 ## Public Access
 
@@ -66,12 +69,12 @@ or run an OpenAI-compatible local server such as Ollama on the edge host at
 port `11434`. Once Models is ready, Caddy opens OpenClaw. Choose an available
 model in the chat picker.
 
-For the first browser connection, read the Gateway token in a private
+For a **public** browser connection, read the Gateway token in a private
 terminal and enter it in OpenClaw's **Gateway secret** field. Do not share the
 token. On Mac, point Docker to the Sandbox API shown by `stack info`.
 
 ```sh
-SERVICE=$(sudo docker service ls --filter 'label=com.microstacks.vector.map=personal-assistant.microstacks.local' --filter 'label=com.microstacks.block.path=/openclaw' --filter 'label=com.microstacks.block.type=component' --format '{{.Name}}')
+SERVICE=$(sudo docker service ls --filter 'label=com.microstacks.vector.map=personal-assistant.microstacks.local' --filter 'label=com.microstacks.block.path=/openclaw' --format '{{.Name}}')
 TASK=$(sudo docker ps --filter "label=com.docker.swarm.service.name=$SERVICE" --format '{{.ID}}')
 sudo docker exec -it -u node "$TASK" openclaw gateway auth-token --show
 ```

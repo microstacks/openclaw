@@ -1,12 +1,22 @@
 (canonical) {
 	header_up Host 127.0.0.1
 	header_up Origin http://127.0.0.1
-	header_up X-Forwarded-Host 127.0.0.1
+	import attribution
 	header_up -Authorization
+	# Overlay selects the HTTP destination when it opens the tunnel.
+	transport http {
+		keepalive off
+	}
+}
+
+(strip_local_claim) {
+	header_up -X-Assistant-Local-Key
+	header_up -X-Assistant-Local-Host
 }
 
 (assistant) {
 	@foreignOrigin expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != ({http.request.scheme} + "://" + {http.request.hostport})`
+	@crossSite header Sec-Fetch-Site cross-site
 
 	@entry {
 		method GET
@@ -19,16 +29,22 @@
 		handle @setup {
 			reverse_proxy 127.0.0.1:80 {
 				import canonical
+				import strip_local_claim
 			}
 		}
 		handle {
 			forward_auth @entry 127.0.0.1:80 {
 				uri /model-setup/ready
 				import canonical
+				import strip_local_claim
 			}
-			reverse_proxy 127.0.0.1:80 {
-				rewrite /openclaw{uri}
-				import canonical
+			import local_entry
+			handle {
+				reverse_proxy 127.0.0.1:80 {
+					rewrite /openclaw{uri}
+					import canonical
+					import strip_local_claim
+				}
 			}
 		}
 	}

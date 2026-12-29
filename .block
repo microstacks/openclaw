@@ -13,14 +13,11 @@
     "disabled": true
   },
   "command": [
-    "caddy"
+    "/bin/sh"
   ],
   "args": [
-    "reverse-proxy",
-    "--from",
-    ":8787",
-    "--to",
-    "127.0.0.1:18191"
+    "-ec",
+    "printf %s \"$ASSISTANT_ROOT_CADDYFILE\" | base64 -d > /tmp/assistant-root.Caddyfile\nexec caddy run --config /tmp/assistant-root.Caddyfile --adapter caddyfile"
   ],
   "endpoints": [
     {
@@ -33,6 +30,10 @@
     {
       "key": "com.microstacks.block.bind",
       "value": "true"
+    },
+    {
+      "key": "ASSISTANT_ROOT_CADDYFILE",
+      "value": "ewoJYWRtaW4gb2ZmCn0KCjo4Nzg3IHsKCWhhbmRsZV9wYXRoIC9vcGVuY2xhdy8qIHsKCQlyZXZlcnNlX3Byb3h5IDEyNy4wLjAuMToxODc4OSB7CgkJCSMgRG8gbm90IHByZXNlbnQgdGhpcyBwcml2YXRlIGhvcCBhcyBhbiBpZGVudGl0eS1iZWFyaW5nIHByb3h5IHRvIE9wZW5DbGF3LgoJCQloZWFkZXJfdXAgLVgtRm9yd2FyZGVkLUZvcgoJCQloZWFkZXJfdXAgLVgtRm9yd2FyZGVkLUhvc3QKCQkJaGVhZGVyX3VwIC1YLUZvcndhcmRlZC1Qcm90bwoJCQloZWFkZXJfdXAgLVgtRm9yd2FyZGVkLSoKCQkJaGVhZGVyX3VwIC1YLVJlYWwtSVAKCQkJaGVhZGVyX3VwIC1Gb3J3YXJkZWQKCQl9Cgl9CgloYW5kbGUgewoJCXJldmVyc2VfcHJveHkgMTI3LjAuMC4xOjE4MTkxCgl9Cn0K"
     }
   ]
 }

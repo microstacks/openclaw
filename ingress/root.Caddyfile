@@ -1,0 +1,20 @@
+{
+	admin off
+}
+
+:8787 {
+	handle_path /openclaw/* {
+		reverse_proxy 127.0.0.1:18789 {
+			# Do not present this private hop as an identity-bearing proxy to OpenClaw.
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Host
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-*
+			header_up -X-Real-IP
+			header_up -Forwarded
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:18191
+	}
+}

@@ -34,8 +34,10 @@ class AssistantStack(unittest.TestCase):
     def test_openclaw_has_a_private_models_dependency_and_keeps_its_state(self):
         self.assertEqual(set(self.files), {"/", "/openclaw", "/openclaw/models", "/setup-models"})
         self.assertEqual(self.files["/openclaw"]["path"], "/openclaw")
+        self.assertEqual(self.files["/openclaw"]["type"], "service")
         self.assertNotIn("link", self.files["/openclaw"])
         self.assertEqual(self.files["/openclaw"]["volumes"], [
+            {"type": "volume", "source": "personal-assistant-local-ingress", "target": "/local-ingress", "readOnly": True},
             {"type": "volume", "source": "personal-assistant-agent", "target": "/home/node"},
             {"type": "volume", "source": "personal-assistant-models-link", "target": "/models-link", "readOnly": True},
         ])
@@ -45,13 +47,17 @@ class AssistantStack(unittest.TestCase):
         router = load(".stack")
         self.assertEqual(router["endpoints"], [{"port": port, "protocol": "tcp"} for port in (80, 443)])
         self.assertEqual(router["args"], ["-ec", (ROOT / "ingress/start-router.sh").read_text()])
+        self.assertIn({"type": "volume", "source": "personal-assistant-local-ingress",
+                       "target": "/local-ingress"}, router["volumes"])
         for key, filename in {
             "ASSISTANT_CADDYFILE": "Caddyfile",
             "ASSISTANT_PUBLIC_CADDYFILE": "public.Caddyfile",
         }.items():
             self.assertEqual(base64.b64decode(environment(router)[key]), (ROOT / "ingress" / filename).read_bytes())
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
-        self.assertEqual(components, {"/", "/openclaw"})
+        self.assertEqual(components, {"/"})
+        app_config = environment(self.files["/"])["ASSISTANT_ROOT_CADDYFILE"]
+        self.assertEqual(base64.b64decode(app_config), (ROOT / "ingress/root.Caddyfile").read_bytes())
         for spec in self.files.values():
             for endpoint in spec["endpoints"]:
                 self.assertFalse(endpoint.get("router"))
@@ -76,7 +82,8 @@ class AssistantStack(unittest.TestCase):
         self.assertRegex(root["image"]["name"], r"^openclaw/openclaw@sha256:[a-f0-9]{64}$")
         self.assertEqual(config["gateway"]["bind"], "lan")
         self.assertEqual(config["gateway"]["auth"], {"mode": "token"})
-        self.assertEqual(root["endpoints"], [{"port": config["gateway"]["port"], "virtual": 80, "protocol": "tcp"}])
+        self.assertEqual(root["endpoints"], [{"port": config["gateway"]["port"],
+                                              "virtual": config["gateway"]["port"], "protocol": "tcp"}])
         self.assertTrue(config["gateway"]["controlUi"]["enabled"])
         self.assertEqual(config["gateway"]["controlUi"]["allowedOrigins"],
                          ["http://127.0.0.1"])

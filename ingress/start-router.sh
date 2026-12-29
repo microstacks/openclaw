@@ -27,6 +27,22 @@ if [ "$public" -eq 1 ]; then
   fi
   ASSISTANT_PASSWORD_HASH=$(caddy hash-password --plaintext "$(cat "$password_file")")
   export ASSISTANT_PASSWORD_HASH
+else
+  # This volume is mounted read-only in OpenClaw and is not shared with Models.
+  key=/local-ingress/key
+  if [ ! -s "$key" ]; then
+    pending=$(mktemp /local-ingress/key.XXXXXX)
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$pending"
+    chmod 0444 "$pending"
+    ln "$pending" "$key" || test -s "$key"
+    rm -f "$pending"
+  fi
+  ASSISTANT_LOCAL_KEY=$(cat "$key")
+  case "$ASSISTANT_LOCAL_KEY" in
+    ''|*[!0-9a-f]*) echo 'Invalid local browser handoff key.' >&2; exit 1 ;;
+  esac
+  test "${#ASSISTANT_LOCAL_KEY}" -eq 64
+  export ASSISTANT_LOCAL_KEY
 fi
 
 {
@@ -37,6 +53,23 @@ fi
   printf '%s\n' '}' '(loopback_auth) {'
   if [ "$public" -eq 1 ]; then
     printf '%s\n' 'basic_auth {' 'openclaw {$ASSISTANT_PASSWORD_HASH}' '}'
+  fi
+  printf '%s\n' '}'
+  printf '%s\n' '(attribution) {'
+  if [ "$public" -eq 0 ]; then
+    printf '%s\n' 'header_up -X-Forwarded-For' 'header_up -X-Forwarded-Host' \
+      'header_up -X-Forwarded-Proto' 'header_up -X-Forwarded-*' 'header_up -X-Real-IP' \
+      'header_up -Forwarded'
+  else
+    printf '%s\n' 'header_up X-Forwarded-Host 127.0.0.1'
+  fi
+  printf '%s\n' '}'
+  printf '%s\n' '(local_entry) {'
+  if [ "$public" -eq 0 ]; then
+    printf '%s\n' 'respond @crossSite 403' 'handle @entry {' 'reverse_proxy 127.0.0.1:80 {' \
+      'rewrite /openclaw/_microstacks/local-owner' 'import canonical' \
+      'header_up X-Assistant-Local-Key {$ASSISTANT_LOCAL_KEY}' \
+      'header_up X-Assistant-Local-Host {http.request.hostport}' '}' '}'
   fi
   printf '%s\n' '}'
   printf '%s\n' '(public_http) {'
