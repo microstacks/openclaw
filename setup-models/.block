@@ -5,7 +5,7 @@
   "name": "setup-models",
   "rank": 2,
   "image": {
-    "name": "microstacks/models-codex@sha256:d78329252b3e923227298e67ef0fd3fbc50ebd92d9c411f1c84e7f054f5b4d62"
+    "name": "microstacks/models@sha256:de917a47a8256305bb0cf2743e05ba044fb4d21051732648044bb846286e6d8e"
   },
   "mode": "relative",
   "health": {
