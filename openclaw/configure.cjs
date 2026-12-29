@@ -1,6 +1,5 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const { networkInterfaces } = require("node:os");
 const { randomBytes } = require("node:crypto");
 
 const file = process.argv[1];
@@ -12,6 +11,9 @@ try {
   if (err.code !== "ENOENT") throw err;
 }
 const before = JSON.stringify(config);
+const home = path.dirname(file);
+const existingState = config !== undefined ||
+  ["state", "agents"].some((directory) => fs.existsSync(path.join(home, directory)));
 config ??= seed;
 const gateway = config.gateway ?? {};
 if (gateway.controlUi?.enabled === false) {
@@ -23,18 +25,27 @@ if (gateway.controlUi?.enabled === false) {
 }
 config.browser ??= seed.browser;
 const token = gateway.auth?.token || randomBytes(32).toString("hex");
-// Overlay dials from the vector itself; only trust that exact address.
-const backendAddress = process.env.BIND_ADDRESS;
-const trustedProxies = Object.values(networkInterfaces()).flat()
-  .some((entry) => !entry.internal && entry.address === backendAddress) ? [backendAddress] : [];
 config.gateway = {
   ...gateway,
   ...seed.gateway,
   auth: { mode: "token", token },
-  trustedProxies,
+  // Caddy strips forwarded headers. Overlay's peer address is not an identity proxy.
+  trustedProxies: [],
   controlUi: seed.gateway.controlUi,
   http: { ...gateway.http, endpoints: { ...gateway.http?.endpoints, ...seed.gateway.http.endpoints } },
 };
+
+if (!config.database?.postgres?.connection) {
+  const database = config.database ??= {};
+  // An existing SQLite installation must use OpenClaw's offline port, not a config flip.
+  database.engine ??= existingState ? "sqlite" : "postgres";
+  const postgres = database.postgres ??= {};
+  postgres.connection = { source: "file", provider: "microstacks-postgres", id: "value" };
+  const secretProviders = (config.secrets ??= {}).providers ??= {};
+  secretProviders["microstacks-postgres"] = {
+    source: "file", mode: "singleValue", path: "/database-credentials/dsn",
+  };
+}
 
 const legacyProvider = "microstacks-models";
 const legacyModel = (ref) => typeof ref === "string" && ref.startsWith(legacyProvider + "/");

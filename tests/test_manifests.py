@@ -30,15 +30,38 @@ class AssistantStack(unittest.TestCase):
             for f in ROOT.rglob(".block")
         }
 
-    def test_only_openclaw_runs_behind_the_ingress_and_keeps_its_state(self):
-        self.assertEqual(set(self.files), {"/", "/openclaw"})
-        self.assertEqual(self.files["/openclaw"]["path"], "/openclaw")
-        self.assertEqual(self.files["/openclaw"]["type"], "service")
-        self.assertNotIn("link", self.files["/openclaw"])
-        self.assertEqual(self.files["/openclaw"]["volumes"], [
+    def test_openclaw_is_the_root_component_and_keeps_its_state(self):
+        self.assertEqual(set(self.files), {"/", "/postgres"})
+        root = self.files["/"]
+        self.assertEqual(root["path"], "/")
+        self.assertEqual(root["type"], "component")
+        self.assertEqual(root["mode"], "absolute")
+        self.assertNotIn("link", root)
+        self.assertEqual(root["volumes"], [
             {"type": "volume", "source": "personal-assistant-local-ingress", "target": "/local-ingress", "readOnly": True},
             {"type": "volume", "source": "personal-assistant-agent", "target": "/home/node"},
+            {"type": "volume", "source": "personal-assistant-postgres-secret",
+             "target": "/database-credentials", "readOnly": True},
         ])
+
+    def test_postgres_is_private_with_its_own_runtime_role_and_data_volume(self):
+        database = self.files["/postgres"]
+        self.assertEqual(database["type"], "service")
+        self.assertRegex(database["image"]["name"], r"^pgvector/pgvector@sha256:[a-f0-9]{64}$")
+        self.assertEqual(database["endpoints"], [{"port": 5432, "protocol": "tcp"}])
+        self.assertEqual(database["args"], ["-ec", (ROOT / "postgres/start.sh").read_text()])
+        env = environment(database)
+        self.assertNotIn("POSTGRES_PASSWORD", env)
+        self.assertEqual(env["POSTGRES_PASSWORD_FILE"], "/var/lib/postgresql/data/admin-password")
+        self.assertEqual(database["volumes"], [
+            {"type": "volume", "source": "personal-assistant-postgres", "target": "/var/lib/postgresql/data"},
+            {"type": "volume", "source": "personal-assistant-postgres-secret", "target": "/database-credentials"},
+        ])
+        init = base64.b64decode(env["ASSISTANT_POSTGRES_INIT"]).decode()
+        self.assertEqual(init, (ROOT / "postgres/init.sh").read_text())
+        self.assertIn("CREATE ROLE openclaw_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE", init)
+        for extension in ("unaccent", "pg_trgm", "vector"):
+            self.assertIn(f"CREATE EXTENSION {extension} WITH SCHEMA public;", init)
 
     def test_only_the_router_exposes_ingress_ports(self):
         router = load(".stack")
@@ -50,12 +73,12 @@ class AssistantStack(unittest.TestCase):
         self.assertEqual(caddyfile, (ROOT / "ingress/Caddyfile").read_bytes())
         self.assertNotIn(b"forward_auth", caddyfile)
         self.assertNotIn(b"model-setup", caddyfile)
+        self.assertIn(b"reverse_proxy 127.0.0.1:80", caddyfile)
+        self.assertIn(b"header_up -X-Forwarded-For", caddyfile)
         self.assertNotIn("ASSISTANT_PUBLIC_CADDYFILE", environment(router))
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
         self.assertEqual(components, {"/"})
-        app_config = environment(self.files["/"])["ASSISTANT_ROOT_CADDYFILE"]
-        self.assertEqual(base64.b64decode(app_config), (ROOT / "ingress/root.Caddyfile").read_bytes())
-        self.assertIn(b"reverse_proxy 127.0.0.1:18789", base64.b64decode(app_config))
+        self.assertNotIn("ASSISTANT_ROOT_CADDYFILE", environment(self.files["/"]))
         for spec in self.files.values():
             for endpoint in spec["endpoints"]:
                 self.assertFalse(endpoint.get("router"))
@@ -94,7 +117,7 @@ class AssistantStack(unittest.TestCase):
                         self.assertNotIn("rewrite /_microstacks/local-owner", config)
 
     def test_native_chat_has_no_injected_provider_or_default(self):
-        root = self.files["/openclaw"]
+        root = self.files["/"]
         agent = environment(root)
         config = json.loads(agent["ASSISTANT_OPENCLAW_CONFIG"])
         defaults = config["agents"]["defaults"]
@@ -112,8 +135,7 @@ class AssistantStack(unittest.TestCase):
         self.assertRegex(root["image"]["name"], r"^openclaw/openclaw@sha256:[a-f0-9]{64}$")
         self.assertEqual(config["gateway"]["bind"], "lan")
         self.assertEqual(config["gateway"]["auth"], {"mode": "token"})
-        self.assertEqual(root["endpoints"], [{"port": config["gateway"]["port"],
-                                              "virtual": config["gateway"]["port"], "protocol": "tcp"}])
+        self.assertEqual(root["endpoints"], [{"port": config["gateway"]["port"], "virtual": 80, "protocol": "tcp"}])
         self.assertTrue(config["gateway"]["controlUi"]["enabled"])
         self.assertEqual(config["gateway"]["controlUi"]["allowedOrigins"],
                          ["http://127.0.0.1"])
@@ -127,9 +149,9 @@ class AssistantStack(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for config migration tests")
     def test_config_that_removes_the_old_provider_preserves_native_sign_in(self):
-        command = shlex.split(self.files["/openclaw"]["args"][1])
+        command = shlex.split(self.files["/"]["args"][1])
         self.assertEqual(command[:2], ["node", "-e"])
-        env = dict(os.environ, **environment(self.files["/openclaw"]), BIND_ADDRESS="127.0.0.1")
+        env = dict(os.environ, **environment(self.files["/"]), BIND_ADDRESS="127.0.0.1")
         with TemporaryDirectory() as directory:
             settings = Path(directory) / "openclaw.json"
 
@@ -143,6 +165,11 @@ class AssistantStack(unittest.TestCase):
             self.assertNotIn("n8n", seeded["mcp"]["servers"])
             self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
             self.assertEqual(seeded["gateway"]["trustedProxies"], [])
+            self.assertEqual(seeded["database"]["engine"], "postgres")
+            self.assertEqual(seeded["database"]["postgres"]["connection"],
+                             {"source": "file", "provider": "microstacks-postgres", "id": "value"})
+            self.assertEqual(seeded["secrets"]["providers"]["microstacks-postgres"],
+                             {"source": "file", "mode": "singleValue", "path": "/database-credentials/dsn"})
             policy = settings.parent / "policies/assistant-composio-policy.mjs"
             self.assertEqual(policy.read_text(), env["ASSISTANT_COMPOSIO_POLICY"])
             self.assertEqual(seeded["plugins"]["load"]["paths"],
@@ -154,7 +181,8 @@ class AssistantStack(unittest.TestCase):
             custom_provider = {"baseUrl": "http://127.0.0.1:11434/v1"}
             settings.write_text(json.dumps({
                 "auth": auth,
-                "gateway": {"bind": "loopback", "auth": {"token": token}, "controlUi": {"enabled": False}},
+                "gateway": {"bind": "loopback", "auth": {"token": token},
+                            "trustedProxies": ["192.0.2.5"], "controlUi": {"enabled": False}},
                 "tools": {"allow": ["ls", "read", "write", "edit", "web_fetch"], "exec": {"mode": "deny"}},
                 "models": {"mode": "merge", "providers": {"microstacks-models": {}, "ollama": custom_provider}},
                 "plugins": {"load": {"paths": [str(policy.parent / "microstacks-models")]},
@@ -177,7 +205,10 @@ class AssistantStack(unittest.TestCase):
             }))
             migrated = startup()
             self.assertEqual(migrated["auth"], auth)
+            self.assertEqual(migrated["database"]["engine"], "sqlite")
+            self.assertEqual(migrated["database"]["postgres"], seeded["database"]["postgres"])
             self.assertEqual(migrated["gateway"]["auth"]["token"], token)
+            self.assertEqual(migrated["gateway"]["trustedProxies"], [])
             self.assertEqual(migrated["models"]["providers"], {"ollama": custom_provider})
             defaults = migrated["agents"]["defaults"]
             self.assertEqual(defaults["model"], {"primary": "openai/gpt-example", "fallbacks": []})
@@ -211,9 +242,13 @@ class AssistantStack(unittest.TestCase):
             n8n["url"] = "https://workflows.example.test/mcp"
             settings.write_text(json.dumps(migrated))
             self.assertEqual(startup(), migrated, "preserve independently configured MCP connections")
+            external = {"source": "env", "provider": "default", "id": "EXTERNAL_POSTGRES_DSN"}
+            migrated["database"]["postgres"]["connection"] = external
+            settings.write_text(json.dumps(migrated))
+            self.assertEqual(startup()["database"]["postgres"]["connection"], external)
 
     def test_composio_uses_hosted_oauth_and_only_required_meta_tools(self):
-        config = json.loads(environment(self.files["/openclaw"])["ASSISTANT_OPENCLAW_CONFIG"])
+        config = json.loads(environment(self.files["/"])["ASSISTANT_OPENCLAW_CONFIG"])
         server = config["mcp"]["servers"]["composio"]
         self.assertEqual(server["url"], "https://connect.composio.dev/mcp")
         self.assertEqual(server["transport"], "streamable-http")
@@ -227,7 +262,7 @@ class AssistantStack(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for tool policy tests")
     def test_composio_policy_blocks_mutations_and_bypass_tools(self):
-        env = dict(os.environ, **environment(self.files["/openclaw"]))
+        env = dict(os.environ, **environment(self.files["/"]))
         subprocess.run(["node", "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 const code = Buffer.from(process.env.ASSISTANT_COMPOSIO_POLICY).toString("base64");
@@ -260,7 +295,7 @@ assert.equal(call("COMPOSIO_MULTI_EXECUTE_TOOL", {
 """], env=env, check=True, capture_output=True, text=True)
 
     def test_agent_tools_stay_within_the_workspace_and_public_web(self):
-        config = json.loads(environment(self.files["/openclaw"])["ASSISTANT_OPENCLAW_CONFIG"])
+        config = json.loads(environment(self.files["/"])["ASSISTANT_OPENCLAW_CONFIG"])
         tools = config["tools"]
         self.assertEqual(set(tools["allow"]), {"ls", "read", "write", "edit", "web_fetch", "web_search"})
         self.assertEqual(tools["deny"], ["apply_patch"])

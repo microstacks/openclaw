@@ -1,7 +1,13 @@
 (canonical) {
 	header_up Host 127.0.0.1
 	header_up Origin http://127.0.0.1
-	import attribution
+	# Do not present the private Overlay hop as an identity-bearing proxy.
+	header_up -X-Forwarded-For
+	header_up -X-Forwarded-Host
+	header_up -X-Forwarded-Proto
+	header_up -X-Forwarded-*
+	header_up -X-Real-IP
+	header_up -Forwarded
 	header_up -Authorization
 	# Overlay selects the HTTP destination when it opens the tunnel.
 	transport http {

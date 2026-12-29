@@ -35,15 +35,6 @@ fi
 
 {
   printf '%s\n' '{' 'admin off' 'auto_https off' '}'
-  printf '%s\n' '(attribution) {'
-  if [ "$public" -eq 0 ]; then
-    printf '%s\n' 'header_up -X-Forwarded-For' 'header_up -X-Forwarded-Host' \
-      'header_up -X-Forwarded-Proto' 'header_up -X-Forwarded-*' 'header_up -X-Real-IP' \
-      'header_up -Forwarded'
-  else
-    printf '%s\n' 'header_up X-Forwarded-Host 127.0.0.1'
-  fi
-  printf '%s\n' '}'
   printf '%s\n' '(local_entry) {'
   if [ "$public" -eq 0 ]; then
     printf '%s\n' 'respond @crossSite 403' 'handle @entry {' 'reverse_proxy 127.0.0.1:80 {' \

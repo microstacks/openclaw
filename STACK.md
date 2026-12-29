@@ -7,8 +7,8 @@ Google Calendar are optional connections through Composio MCP.
 
 ```text
 Caddy router
-`-- Assistant (browser routes)
-    `-- OpenClaw (private Gateway)
+`-- OpenClaw (root component)
+    `-- PostgreSQL (private state and session database)
 ```
 
 ## Deploy
@@ -58,7 +58,7 @@ terminal and enter it in OpenClaw's **Gateway secret** field. Do not share the
 token. On Mac, point Docker to the Sandbox API shown by `stack info`.
 
 ```sh
-SERVICE=$(sudo docker service ls --filter 'label=com.microstacks.vector.map=personal-assistant.microstacks.local' --filter 'label=com.microstacks.block.path=/openclaw' --format '{{.Name}}')
+SERVICE=$(sudo docker service ls --filter 'label=com.microstacks.vector.map=personal-assistant.microstacks.local' --filter 'label=com.microstacks.block.path=/' --filter 'label=com.microstacks.block.type=component' --format '{{.Name}}')
 TASK=$(sudo docker ps --filter "label=com.docker.swarm.service.name=$SERVICE" --format '{{.ID}}')
 sudo docker exec -it -u node "$TASK" openclaw gateway auth-token --show
 ```
@@ -98,8 +98,30 @@ SearXNG is optional and, when configured, uses its native HTTP search API.
 Neither fetching nor search requires MCP. Shell execution, privileged tools,
 and the dashboard terminal are disabled for a fresh deployment.
 
-This stack does not deploy n8n, PostgreSQL, or Qdrant. OpenClaw uses its own
-local state volume. Deploy n8n separately when you need a workflow editor.
+This stack does not deploy n8n or Qdrant. Deploy n8n separately when you need
+a workflow editor.
+
+## Database
+
+New installations use PostgreSQL for OpenClaw state, chat history, and
+supported plugins. The database is a private dependency on port 5432. It
+generates separate database administrator and runtime credentials, and
+installs `unaccent`, `pg_trgm`, and `vector`. No database password is needed
+at deployment time.
+
+Keep both the `personal-assistant-postgres` and `personal-assistant-agent`
+volumes. The agent volume still holds the workspace, local configuration,
+and the database anchors. The database credential volume is
+`personal-assistant-postgres-secret`.
+
+An existing SQLite installation stays on SQLite by default, with the
+PostgreSQL connection ready for an offline migration. Back up its agent
+volume, stop the old deployment, and set `ASSISTANT_MIGRATE_POSTGRES=1` in
+the root `.block` in a local checkout before redeploying. Before the Gateway
+starts, it runs OpenClaw Doctor and the native SQLite-to-PostgreSQL port
+command. Neither the redeploy nor the migration requires deleting volumes.
+See the [PostgreSQL operator guide](https://docs.openclaw.ai/gateway/postgresql)
+for requirements and recovery.
 
 ## Update and Verify
 
