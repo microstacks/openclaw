@@ -9,7 +9,6 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,27 +30,19 @@ class AssistantStack(unittest.TestCase):
             for f in ROOT.rglob(".block")
         }
 
-    def test_paths_links_and_persistence(self):
-        for path, spec in self.files.items():
-            self.assertEqual(spec["path"], path)
-            if link := spec.get("link"):
-                self.assertTrue(link.startswith("personal-assistant/"))
-                target = self.files[link.removeprefix("personal-assistant")]
-                self.assertEqual(spec["image"], target["image"])
-                self.assertEqual(spec["endpoints"], target["endpoints"])
-                self.assertNotIn("volumes", spec)
+    def test_openclaw_has_no_external_blocks_and_keeps_its_state(self):
+        self.assertEqual(set(self.files), {"/"})
+        self.assertEqual(self.files["/"]["path"], "/")
+        self.assertNotIn("link", self.files["/"])
         self.assertEqual(self.files["/"]["volumes"], [
             {"type": "volume", "source": "personal-assistant-agent", "target": "/home/node"},
         ])
-        for path in ("/automation", "/automation/database",
-                     "/automation/vector", "/runtime-keys"):
-            self.assertTrue(self.files[path]["volumes"])
 
     def test_only_the_router_exposes_a_port(self):
         router = load(".stack")
         self.assertEqual(router["endpoints"], [{"port": 80, "protocol": "tcp"}])
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
-        self.assertEqual(components, {"/", "/automation"})
+        self.assertEqual(components, {"/"})
         for spec in self.files.values():
             for endpoint in spec["endpoints"]:
                 self.assertFalse(endpoint.get("router"))
@@ -98,6 +89,7 @@ class AssistantStack(unittest.TestCase):
                 return json.loads(settings.read_text())
 
             seeded = startup()
+            self.assertNotIn("n8n", seeded["mcp"]["servers"])
             self.assertEqual(settings.stat().st_mode & 0o777, 0o600)
             self.assertEqual(seeded["gateway"]["trustedProxies"], [])
             policy = settings.parent / "policies/assistant-composio-policy.mjs"
@@ -143,10 +135,21 @@ class AssistantStack(unittest.TestCase):
             self.assertEqual(migrated["mcp"]["servers"]["unrelated"], {"command": "example"})
             self.assertEqual(migrated["tools"]["exec"]["mode"], "deny")
             self.assertEqual(startup(), migrated)
+            n8n = {"url": "http://127.0.0.1/automation/mcp/openclaw", "transport": "streamable-http",
+                   "enabled": True, "headers": {"Authorization": "Bearer test-only"}}
+            migrated["mcp"]["servers"]["n8n"] = n8n
+            migrated["tools"]["allow"].append("n8n__assistant_*")
+            settings.write_text(json.dumps(migrated))
+            cleaned = startup()
+            self.assertNotIn("n8n", cleaned["mcp"]["servers"])
+            self.assertNotIn("n8n__assistant_*", cleaned["tools"]["allow"])
+            n8n["url"] = "https://workflows.example.test/mcp"
+            settings.write_text(json.dumps(migrated))
+            self.assertEqual(startup(), migrated, "preserve independently configured MCP connections")
 
     def test_composio_uses_hosted_oauth_and_only_required_meta_tools(self):
         config = json.loads(environment(self.files["/"])["ASSISTANT_OPENCLAW_CONFIG"])
-        [server] = config["mcp"]["servers"].values()
+        server = config["mcp"]["servers"]["composio"]
         self.assertEqual(server["url"], "https://connect.composio.dev/mcp")
         self.assertEqual(server["transport"], "streamable-http")
         self.assertEqual(server["auth"], "oauth")
@@ -203,30 +206,6 @@ assert.equal(call("COMPOSIO_MULTI_EXECUTE_TOOL", {
                          {"agentRuntime": {"id": "openclaw"}})
         self.assertFalse(config["gateway"]["terminal"]["enabled"])
         self.assertFalse(config["browser"]["enabled"])
-
-    def test_automation_urls_and_credentials(self):
-        automation = self.files["/automation"]
-        n8n = environment(automation)
-        postgres = environment(self.files["/automation/database"])
-        self.assertEqual(automation["mode"], "absolute")
-        self.assertEqual(n8n["DB_POSTGRESDB_HOST"], "127.0.0.1")
-        self.assertEqual(n8n["DB_POSTGRESDB_PASSWORD"], postgres["POSTGRES_PASSWORD"])
-        self.assertEqual(n8n["DB_POSTGRESDB_DATABASE"], postgres["POSTGRES_DB"])
-        self.assertEqual(n8n["DB_POSTGRESDB_USER"], postgres["POSTGRES_USER"])
-        self.assertEqual(urlsplit(n8n["WEBHOOK_URL"]).path, n8n["N8N_PATH"])
-        self.assertEqual(self.files["/automation/vector"]["endpoints"][0]["port"], 6333)
-
-    def test_no_plaintext_credentials(self):
-        provider = environment(self.files["/runtime-keys"])
-        origin = "secret://127.0.0.1:" + provider["MICROSTACKS_SECRET_PORT"] + "/"
-        for path, keys in {
-            "/automation": ("DB_POSTGRESDB_PASSWORD", "N8N_ENCRYPTION_KEY"),
-            "/automation/database": ("POSTGRES_PASSWORD",),
-        }.items():
-            settings = environment(self.files[path])
-            for key in keys:
-                self.assertTrue(settings[key].startswith(origin))
-
 
 if __name__ == "__main__":
     unittest.main()
