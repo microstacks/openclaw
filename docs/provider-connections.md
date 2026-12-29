@@ -15,7 +15,7 @@ page, or open **Settings > Models** on an existing deployment.
   credentials and the private Gateway configuration.
 
 The Gateway uses a persistent local token and browser pairing. Access the
-dashboard over the SSH tunnel described in the [README](../README.md).
+dashboard over the SSH tunnel described in the [stack guide](../STACK.md).
 Do not expose the dashboard or put the token in a URL.
 
 Web search uses OpenClaw's [native search settings](https://docs.openclaw.ai/tools/web).
