@@ -27,36 +27,25 @@ Open the root URL: the router supplies a one-time
 OpenClaw browser pairing grant. No password, Gateway token, or terminal
 pairing command is needed.
 
-## Public Access
+## Droplet Access
 
-For direct Ubuntu access, a public IPv4 target can be supplied instead of
-`0.0.0.0`:
+To listen on all interfaces:
 
 ```sh
-stack deploy github.com/microstacks/personal-assistant PUBLIC_IPV4
+stack deploy github.com/microstacks/personal-assistant 0.0.0.0
 ```
 
-Open `https://PUBLIC_IPV4`. Caddy requests a short-lived Let's Encrypt
-certificate for a public IP. The address must belong to the Ubuntu host and
-ports 80 and 443 must be reachable. For a public DNS name, use a name pointing
-to the host and configure it as described below.
+Open `http://PUBLIC_IPV4` or a DNS name that points to the host. Only TCP port
+80 is used, and no host or certificate configuration is required. HTTP does
+not encrypt credentials or chat traffic; use it on a trusted network or
+restrict port 80 to your own IP at the firewall.
 
-For a wildcard deployment (`0.0.0.0`), configure a public HTTPS host because
-the bind address does not identify a browser origin. Set
-`ASSISTANT_PUBLIC_HOST` in the router's `.stack` before deploying a local
-checkout, or write the public IP or DNS name into
-`/data/assistant-public-host` in the existing Caddy router container and
-restart that service. Set the host without a URL scheme or port. HTTP on
-other non-loopback hosts is refused. On a private network you can opt into
-Caddy's internal TLS with `ASSISTANT_TLS_MODE=internal`, but your browser
-must trust that deployment's CA.
-
-The wildcard listener and public HTTPS route require HTTP basic
-authentication before opening OpenClaw. The user is `openclaw`.
+Non-loopback deployments require HTTP basic authentication before opening
+OpenClaw. The user is `openclaw`.
 Read the generated password privately from
-`/data/assistant-ingress-password` in the router container. It is stored with
-the TLS state in the `personal-assistant-ingress` volume. This is separate
-from OpenClaw's Gateway secret.
+`/data/assistant-ingress-password` in the router container. The
+`personal-assistant-ingress` volume preserves it across redeployments. This is
+separate from OpenClaw's Gateway secret.
 
 ## First Connection
 

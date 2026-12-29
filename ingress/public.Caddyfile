@@ -1,8 +1,0 @@
-https://{$ASSISTANT_PUBLIC_HOST} {
-	import public_tls
-	basic_auth {
-		openclaw {$ASSISTANT_PASSWORD_HASH}
-	}
-	header >Set-Cookie "^(.+)$" "$1; Secure"
-	import assistant
-}

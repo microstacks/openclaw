@@ -42,17 +42,15 @@ class AssistantStack(unittest.TestCase):
 
     def test_only_the_router_exposes_ingress_ports(self):
         router = load(".stack")
-        self.assertEqual(router["endpoints"], [{"port": port, "protocol": "tcp"} for port in (80, 443)])
+        self.assertEqual(router["endpoints"], [{"port": 80, "protocol": "tcp"}])
         self.assertEqual(router["args"], ["-ec", (ROOT / "ingress/start-router.sh").read_text()])
         self.assertIn({"type": "volume", "source": "personal-assistant-local-ingress",
                        "target": "/local-ingress"}, router["volumes"])
-        for key, filename in {
-            "ASSISTANT_CADDYFILE": "Caddyfile",
-            "ASSISTANT_PUBLIC_CADDYFILE": "public.Caddyfile",
-        }.items():
-            self.assertEqual(base64.b64decode(environment(router)[key]), (ROOT / "ingress" / filename).read_bytes())
-        self.assertNotIn(b"forward_auth", base64.b64decode(environment(router)["ASSISTANT_CADDYFILE"]))
-        self.assertNotIn(b"model-setup", base64.b64decode(environment(router)["ASSISTANT_CADDYFILE"]))
+        caddyfile = base64.b64decode(environment(router)["ASSISTANT_CADDYFILE"])
+        self.assertEqual(caddyfile, (ROOT / "ingress/Caddyfile").read_bytes())
+        self.assertNotIn(b"forward_auth", caddyfile)
+        self.assertNotIn(b"model-setup", caddyfile)
+        self.assertNotIn("ASSISTANT_PUBLIC_CADDYFILE", environment(router))
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
         self.assertEqual(components, {"/"})
         app_config = environment(self.files["/"])["ASSISTANT_ROOT_CADDYFILE"]
@@ -63,6 +61,37 @@ class AssistantStack(unittest.TestCase):
                 self.assertFalse(endpoint.get("router"))
             for volume in spec.get("volumes", []):
                 self.assertEqual(volume["type"], "volume")
+
+    def test_wildcard_ingress_uses_http_without_granting_passwordless_access(self):
+        router = load(".stack")
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            password = directory / "password"
+            password.write_text("test-only")
+            key = directory / "key"
+            key.write_text("a" * 64)
+            caddyfile = directory / "Caddyfile"
+            script = (router["args"][1]
+                      .replace("/tmp/assistant.Caddyfile", str(caddyfile))
+                      .replace("/data/assistant-ingress-password", str(password))
+                      .replace("/local-ingress/key", str(key))
+                      .replace('caddy hash-password --plaintext "$(cat "$password_file")"', 'printf "%s" test-hash')
+                      .replace(f'exec caddy run --config {caddyfile} --adapter caddyfile', 'exit 0'))
+            for edge in ("0.0.0.0", "192.0.2.5", "127.0.0.1"):
+                with self.subTest(edge=edge):
+                    env = {**os.environ, **environment(router), "com.microstacks.edge.address": edge}
+                    subprocess.run(["sh", "-ec", script], env=env, check=True, capture_output=True)
+                    config = caddyfile.read_text()
+                    self.assertIn("auto_https off", config)
+                    self.assertNotIn("redir https://", config)
+                    self.assertNotIn("issuer acme", config)
+                    if edge == "127.0.0.1":
+                        self.assertIn("rewrite /_microstacks/local-owner", config)
+                        self.assertNotIn("basic_auth {", config)
+                    else:
+                        self.assertIn("(http_entry) {\nbasic_auth {", config)
+                        self.assertIn("import assistant", config)
+                        self.assertNotIn("rewrite /_microstacks/local-owner", config)
 
     def test_native_chat_has_no_injected_provider_or_default(self):
         root = self.files["/openclaw"]

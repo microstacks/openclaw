@@ -16,7 +16,7 @@ async function sync(manifest, files, command, args) {
   await writeFile(path, JSON.stringify(block, null, 2) + '\n');
 }
 
-await sync('./.stack', [['ASSISTANT_CADDYFILE', 'Caddyfile'], ['ASSISTANT_PUBLIC_CADDYFILE', 'public.Caddyfile']],
+await sync('./.stack', [['ASSISTANT_CADDYFILE', 'Caddyfile']],
   ['/bin/sh'], ['-ec', await source('start-router.sh')]);
 await sync('./.block', [['ASSISTANT_ROOT_CADDYFILE', 'root.Caddyfile']], ['/bin/sh'], ['-ec',
   'printf %s "$ASSISTANT_ROOT_CADDYFILE" | base64 -d > /tmp/assistant-root.Caddyfile\n' +
