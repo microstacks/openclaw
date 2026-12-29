@@ -63,6 +63,7 @@ test('generated profile discovers, streams and round-trips tools on local and Ch
   const manifest = async file => JSON.parse(await readFile(join(profile, file), 'utf8'));
   const root = await manifest('.block');
   const env = Object.fromEntries(root.env.map(({ key, value }) => [key, value]));
+  assert.match(root.hash, /^[a-f0-9]{32}$/);
   assert.deepEqual(JSON.parse(env.ASSISTANT_OPENCLAW_CONFIG).agents.defaults.modelPolicy.allow, ['microstacks-models/*']);
   const startup = root.args[1].split("node -e '")[1].split("' /home/node/.openclaw/openclaw.json")[0];
   const settings = join(directory, 'openclaw.json');

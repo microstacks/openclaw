@@ -3,6 +3,7 @@
   "type": "component",
   "name": "agent",
   "path": "/",
+  "hash": "665987d8f0465edbdbe5e8b99f0d0be6",
   "rank": 1,
   "image": {
     "name": "ghcr.io/openclaw/openclaw@sha256:1007e4f4368426a401df8d30816cb06bf64ba42e0a9963c32f6ffebbee945ea5"
