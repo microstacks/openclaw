@@ -28,7 +28,7 @@ if [ "$public" -eq 1 ]; then
   ASSISTANT_PASSWORD_HASH=$(caddy hash-password --plaintext "$(cat "$password_file")")
   export ASSISTANT_PASSWORD_HASH
 else
-  # This volume is mounted read-only in OpenClaw and is not shared with Models.
+  # Only OpenClaw can read the key used by the router's pairing route.
   key=/local-ingress/key
   if [ ! -s "$key" ]; then
     pending=$(mktemp /local-ingress/key.XXXXXX)
@@ -67,7 +67,7 @@ fi
   printf '%s\n' '(local_entry) {'
   if [ "$public" -eq 0 ]; then
     printf '%s\n' 'respond @crossSite 403' 'handle @entry {' 'reverse_proxy 127.0.0.1:80 {' \
-      'rewrite /openclaw/_microstacks/local-owner' 'import canonical' \
+      'rewrite /_microstacks/local-owner' 'import canonical' \
       'header_up X-Assistant-Local-Key {$ASSISTANT_LOCAL_KEY}' \
       'header_up X-Assistant-Local-Host {http.request.hostport}' '}' '}'
   fi

@@ -1,8 +1,0 @@
-{
-  "id": "microstacks-models",
-  "name": "Microstacks Models",
-  "providers": ["microstacks-models"],
-  "activation": { "onStartup": true },
-  "modelCatalog": { "discovery": { "microstacks-models": "refreshable" } },
-  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
-}

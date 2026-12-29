@@ -2,15 +2,16 @@
 
 # Provider Connections in OpenClaw
 
-The router checks Models before opening OpenClaw. Use
-`/model-setup` on the deployment's browser URL to connect ChatGPT or run a local
-OpenAI-compatible inference server on the edge host at port `11434`.
-There is no metered API fallback.
+OpenClaw opens directly at the deployment URL. In **Settings > Models >
+Add account**, choose **OpenAI** and the **Codex** sign-in option. OpenClaw
+handles the sign-in and token refresh directly. No API key or paid fallback
+is configured by this stack.
 
 - Select a model in Chat or New Session. This changes that chat, not the
   agent's default for other sessions.
-- Keep the Models and agent volumes across redeployments. Models stores
-  its own provider session; the agent stores the Gateway configuration.
+- Keep the agent volume across redeployments. It stores native provider
+  sign-ins and Gateway configuration. Accounts connected only through the
+  old Models setup need to be connected once in OpenClaw.
 
 The Gateway uses a persistent local token and browser pairing. Access the
 dashboard on loopback as described in the [stack guide](../STACK.md).

@@ -2,15 +2,13 @@
 
 # Personal AI Assistant
 
-OpenClaw handles chat and model selection. Models handles connections to
-ChatGPT or a local inference server. Gmail and Google Calendar are optional
-connections through Composio MCP.
+OpenClaw handles chat, provider sign-in, and model selection. Gmail and
+Google Calendar are optional connections through Composio MCP.
 
 ```text
 Caddy router
 `-- Assistant (browser routes)
     `-- OpenClaw (private Gateway)
-        `-- Models (private inference)
 ```
 
 ## Deploy
@@ -25,7 +23,7 @@ Open the assigned loopback IP. On a Mac, find it with
 `dscacheutil -q host -a name personal-assistant.microstacks.local`. Use the
 numeric IP, not the `.local` name, for HTTP. To use a fixed loopback address,
 pass `127.0.0.1` as the deploy target. A loopback deployment uses plain HTTP.
-Open the root URL after connecting a model: the router supplies a one-time
+Open the root URL: the router supplies a one-time
 OpenClaw browser pairing grant. No password, Gateway token, or terminal
 pairing command is needed.
 
@@ -54,7 +52,7 @@ Caddy's internal TLS with `ASSISTANT_TLS_MODE=internal`, but your browser
 must trust that deployment's CA.
 
 The wildcard listener and public HTTPS route require HTTP basic
-authentication before opening Models or OpenClaw. The user is `openclaw`.
+authentication before opening OpenClaw. The user is `openclaw`.
 Read the generated password privately from
 `/data/assistant-ingress-password` in the router container. It is stored with
 the TLS state in the `personal-assistant-ingress` volume. This is separate
@@ -62,12 +60,9 @@ from OpenClaw's Gateway secret.
 
 ## First Connection
 
-Open the assistant at the deployed URL. Caddy checks Models first. When no
-connection is available, it sends the browser to `/model-setup`.
-Approve the ChatGPT device sign-in,
-or run an OpenAI-compatible local server such as Ollama on the edge host at
-port `11434`. Once Models is ready, Caddy opens OpenClaw. Choose an available
-model in the chat picker.
+Open the assistant at the deployed URL. In OpenClaw, go to **Settings >
+Models > Add account**, choose **OpenAI** and its **Codex** sign-in option,
+then select a model in Chat. See [provider connections](docs/provider-connections.md).
 
 For a **public** browser connection, read the Gateway token in a private
 terminal and enter it in OpenClaw's **Gateway secret** field. Do not share the
@@ -83,11 +78,6 @@ When the browser requests pairing, use the matching request ID shown by
 `sudo docker exec -it -u node "$TASK" openclaw devices list` and approve it
 with `sudo docker exec -it -u node "$TASK" openclaw devices approve REQUEST_ID`.
 Reconnect in the same browser. Pairing and provider sign-in are separate.
-
-Only the setup UI is proxied by Caddy. OpenClaw calls Models on a private port
-with a deployment-generated credential. No API key or paid fallback is
-configured. An unavailable local server or expired ChatGPT sign-in fails
-on that route. Keep the `personal-assistant-models` volume to retain sign-in.
 
 ## Connect Calendar and Gmail
 
@@ -126,9 +116,10 @@ local state volume. Deploy n8n separately when you need a workflow editor.
 
 When switching an existing deployment, run
 `sudo stack kill -r personal-assistant.microstacks.local` before deploying
-again. Keep all volumes. The original agent volume preserves provider
-credentials and agent state, and the previous Open WebUI chat database stays
-on its volume; those chats are not imported into the Control UI.
+again. Keep all volumes. The agent volume preserves native OpenClaw provider
+credentials and agent state. A ChatGPT account connected only through the old
+Models setup page must be connected once in OpenClaw; the old Models volume
+is not read or removed.
 
 Back up `personal-assistant-agent`. If you previously ran the bundled n8n,
 keep its database, state, and credentials volumes. Deploying the separate stack

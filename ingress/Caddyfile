@@ -23,28 +23,13 @@
 		path /
 		not header Upgrade websocket
 	}
-	@setup path /model-setup /model-setup/*
 	route {
 		respond @foreignOrigin 403
-		handle @setup {
+		import local_entry
+		handle {
 			reverse_proxy 127.0.0.1:80 {
 				import canonical
 				import strip_local_claim
-			}
-		}
-		handle {
-			forward_auth @entry 127.0.0.1:80 {
-				uri /model-setup/ready
-				import canonical
-				import strip_local_claim
-			}
-			import local_entry
-			handle {
-				reverse_proxy 127.0.0.1:80 {
-					rewrite /openclaw{uri}
-					import canonical
-					import strip_local_claim
-				}
 			}
 		}
 	}

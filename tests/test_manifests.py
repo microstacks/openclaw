@@ -13,7 +13,6 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ["microstacks-models/*"]
 
 
 def load(path):
@@ -31,17 +30,15 @@ class AssistantStack(unittest.TestCase):
             for f in ROOT.rglob(".block")
         }
 
-    def test_openclaw_has_a_private_models_dependency_and_keeps_its_state(self):
-        self.assertEqual(set(self.files), {"/", "/openclaw", "/openclaw/models", "/setup-models"})
+    def test_only_openclaw_runs_behind_the_ingress_and_keeps_its_state(self):
+        self.assertEqual(set(self.files), {"/", "/openclaw"})
         self.assertEqual(self.files["/openclaw"]["path"], "/openclaw")
         self.assertEqual(self.files["/openclaw"]["type"], "service")
         self.assertNotIn("link", self.files["/openclaw"])
         self.assertEqual(self.files["/openclaw"]["volumes"], [
             {"type": "volume", "source": "personal-assistant-local-ingress", "target": "/local-ingress", "readOnly": True},
             {"type": "volume", "source": "personal-assistant-agent", "target": "/home/node"},
-            {"type": "volume", "source": "personal-assistant-models-link", "target": "/models-link", "readOnly": True},
         ])
-        self.assertEqual(self.files["/openclaw/models"]["type"], "service")
 
     def test_only_the_router_exposes_ingress_ports(self):
         router = load(".stack")
@@ -54,30 +51,34 @@ class AssistantStack(unittest.TestCase):
             "ASSISTANT_PUBLIC_CADDYFILE": "public.Caddyfile",
         }.items():
             self.assertEqual(base64.b64decode(environment(router)[key]), (ROOT / "ingress" / filename).read_bytes())
+        self.assertNotIn(b"forward_auth", base64.b64decode(environment(router)["ASSISTANT_CADDYFILE"]))
+        self.assertNotIn(b"model-setup", base64.b64decode(environment(router)["ASSISTANT_CADDYFILE"]))
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
         self.assertEqual(components, {"/"})
         app_config = environment(self.files["/"])["ASSISTANT_ROOT_CADDYFILE"]
         self.assertEqual(base64.b64decode(app_config), (ROOT / "ingress/root.Caddyfile").read_bytes())
+        self.assertIn(b"reverse_proxy 127.0.0.1:18789", base64.b64decode(app_config))
         for spec in self.files.values():
             for endpoint in spec["endpoints"]:
                 self.assertFalse(endpoint.get("router"))
             for volume in spec.get("volumes", []):
                 self.assertEqual(volume["type"], "volume")
 
-    def test_native_chat_uses_only_the_private_models_provider(self):
+    def test_native_chat_has_no_injected_provider_or_default(self):
         root = self.files["/openclaw"]
         agent = environment(root)
         config = json.loads(agent["ASSISTANT_OPENCLAW_CONFIG"])
         defaults = config["agents"]["defaults"]
-        self.assertEqual(list(defaults["models"]), MODELS)
-        self.assertEqual(defaults["modelPolicy"]["allow"], MODELS)
-        self.assertNotIn("model", defaults)  # Pick from the installed Models catalog.
+        self.assertNotIn("models", defaults)
+        self.assertNotIn("modelPolicy", defaults)
+        self.assertNotIn("model", defaults)
         self.assertNotIn("models", config)
         self.assertNotIn("/model", self.files)
         self.assertNotIn("/agent", self.files)
         self.assertNotIn("/search", self.files)
         self.assertNotIn("com.microstacks.require.endpoint", agent)
         self.assertNotIn("ASSISTANT_PROVIDER_BRIDGE", agent)
+        self.assertNotIn("ASSISTANT_MODELS_PLUGIN", agent)
         self.assertNotIn("OPENCLAW_GATEWAY_TOKEN", agent)
         self.assertRegex(root["image"]["name"], r"^openclaw/openclaw@sha256:[a-f0-9]{64}$")
         self.assertEqual(config["gateway"]["bind"], "lan")
@@ -89,9 +90,14 @@ class AssistantStack(unittest.TestCase):
                          ["http://127.0.0.1"])
         self.assertFalse(config["gateway"]["http"]["endpoints"]["chatCompletions"]["enabled"])
         self.assertIn("exec node /app/openclaw.mjs gateway", root["args"][1])
+        self.assertEqual(shlex.split(root["args"][1])[2], (ROOT / "openclaw/configure.cjs").read_text())
+        bundle = json.loads(base64.b64decode(agent["ASSISTANT_LOCAL_INGRESS_PLUGIN"]))
+        for filename in ("index.mjs", "openclaw.plugin.json"):
+            self.assertEqual(bundle[filename], (ROOT / "openclaw/local-ingress" / filename).read_text())
+        self.assertNotIn("providers", json.loads(bundle["openclaw.plugin.json"]))
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed for config migration tests")
-    def test_models_config_preserves_accounts_and_drops_old_fallbacks(self):
+    def test_config_that_removes_the_old_provider_preserves_native_sign_in(self):
         command = shlex.split(self.files["/openclaw"]["args"][1])
         self.assertEqual(command[:2], ["node", "-e"])
         env = dict(os.environ, **environment(self.files["/openclaw"]), BIND_ADDRESS="127.0.0.1")
@@ -111,40 +117,53 @@ class AssistantStack(unittest.TestCase):
             policy = settings.parent / "policies/assistant-composio-policy.mjs"
             self.assertEqual(policy.read_text(), env["ASSISTANT_COMPOSIO_POLICY"])
             self.assertEqual(seeded["plugins"]["load"]["paths"],
-                             [str(policy), str(policy.parent / "microstacks-models")])
+                             [str(policy), str(policy.parent / "microstacks-local-ingress")])
             token = seeded["gateway"]["auth"]["token"]
             self.assertRegex(token, r"^[a-f0-9]{64}$")
             self.assertEqual(startup()["gateway"]["auth"]["token"], token)
             auth = {"profiles": {"openai:existing": {"provider": "openai", "mode": "oauth"}}}
+            custom_provider = {"baseUrl": "http://127.0.0.1:11434/v1"}
             settings.write_text(json.dumps({
                 "auth": auth,
-                "gateway": {"bind": "loopback", "controlUi": {"enabled": False}},
+                "gateway": {"bind": "loopback", "auth": {"token": token}, "controlUi": {"enabled": False}},
                 "tools": {"allow": ["ls", "read", "write", "edit", "web_fetch"], "exec": {"mode": "deny"}},
-                "models": {"providers": {"ollama": {}, "google": {}}},
+                "models": {"mode": "merge", "providers": {"microstacks-models": {}, "ollama": custom_provider}},
+                "plugins": {"load": {"paths": [str(policy.parent / "microstacks-models")]},
+                            "entries": {"microstacks-models": {"enabled": True}, "openai": {"enabled": True}},
+                            "allow": ["microstacks-models", "openai"]},
                 "mcp": {"servers": {"unrelated": {"command": "example"}, "composio": {"enabled": False}}},
                 "agents": {
                     "defaults": {
-                        "model": "ollama/qwen3.5:2b",
-                        "models": {"ollama/qwen3.5:2b": {}},
+                        "model": {"primary": "openai/gpt-example", "fallbacks": ["microstacks-models/edge/example"]},
+                        "models": {"microstacks-models/*": {}, "openai/gpt-example": {}},
+                        "modelPolicy": {"allow": ["microstacks-models/*", "openai/*"]},
                         "heartbeat": {"every": "0m"},
                     },
                     "entries": {"main": {
-                        "model": {"primary": "google/gemini-test", "fallbacks": ["ollama/qwen3.5:2b", "xai/grok-test"]},
-                        "modelPolicy": {"allow": []},
-                        "subagents": {"model": "ollama/qwen3.5:2b"},
+                        "model": {"primary": "microstacks-models/chatgpt/example", "fallbacks": []},
+                        "modelPolicy": {"allow": ["microstacks-models/*"]},
+                        "subagents": {"model": "openai/gpt-example"},
                     }},
                 },
             }))
             migrated = startup()
             self.assertEqual(migrated["auth"], auth)
-            self.assertEqual(migrated["models"]["providers"], {})
-            self.assertNotIn("model", migrated["agents"]["defaults"])
-            self.assertNotIn("heartbeat", migrated["agents"]["defaults"])
-            self.assertEqual(list(migrated["agents"]["defaults"]["models"]), MODELS)
+            self.assertEqual(migrated["gateway"]["auth"]["token"], token)
+            self.assertEqual(migrated["models"]["providers"], {"ollama": custom_provider})
+            defaults = migrated["agents"]["defaults"]
+            self.assertEqual(defaults["model"], {"primary": "openai/gpt-example", "fallbacks": []})
+            self.assertNotIn("heartbeat", defaults)
+            self.assertEqual(defaults["models"], {"openai/gpt-example": {}})
+            self.assertEqual(defaults["modelPolicy"]["allow"], ["openai/*"])
             main = migrated["agents"]["entries"]["main"]
             self.assertNotIn("model", main)
-            self.assertEqual(main["modelPolicy"]["allow"], MODELS)
-            self.assertNotIn("model", main["subagents"])
+            self.assertNotIn("modelPolicy", main)
+            self.assertEqual(main["subagents"]["model"], "openai/gpt-example")
+            self.assertNotIn("microstacks-models", migrated["plugins"]["allow"])
+            self.assertNotIn("microstacks-models", migrated["plugins"]["entries"])
+            self.assertIn("openai", migrated["plugins"]["allow"])
+            self.assertIn("openai", migrated["plugins"]["entries"])
+            self.assertEqual(migrated["plugins"]["load"]["paths"], seeded["plugins"]["load"]["paths"])
             self.assertTrue(migrated["gateway"]["controlUi"]["enabled"])
             self.assertIn("web_search", migrated["tools"]["allow"])
             self.assertIn("composio__COMPOSIO_MULTI_EXECUTE_TOOL", migrated["tools"]["allow"])
@@ -219,7 +238,6 @@ assert.equal(call("COMPOSIO_MULTI_EXECUTE_TOOL", {
         self.assertTrue(tools["fs"]["workspaceOnly"])
         self.assertEqual(tools["exec"]["mode"], "deny")
         self.assertFalse(tools["elevated"]["enabled"])
-        self.assertEqual(config["agents"]["defaults"]["models"], {"microstacks-models/*": {}})
         self.assertFalse(config["gateway"]["terminal"]["enabled"])
         self.assertFalse(config["browser"]["enabled"])
 

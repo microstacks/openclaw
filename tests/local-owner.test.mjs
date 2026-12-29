@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { localOwnerEntry } from '../models-integration/provider.mjs';
+import plugin, { localOwnerEntry } from '../openclaw/local-ingress/index.mjs';
 
 const key = 'a'.repeat(64);
 const headers = {
   'x-assistant-local-key': key,
   'x-assistant-local-host': '127.27.119.1',
 };
+
+test('the local ingress plugin only registers the private pairing route', () => {
+  const routes = [];
+  plugin.register({ registerHttpRoute(route) { routes.push(route); } });
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].path, '/_microstacks/local-owner');
+  assert.equal(routes[0].match, 'exact');
+  assert.equal(routes[0].auth, 'plugin');
+});
 
 async function run({ edge = '', requestHeaders = headers, method = 'GET', readKey = async () => key } = {}) {
   let calls = 0;
