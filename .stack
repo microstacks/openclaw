@@ -9,17 +9,12 @@
     "/bin/sh"
   ],
   "args": [
-    "-ec",
-    "set -eu\n\nedge=$(printenv com.microstacks.edge.address || true)\npublic=0\ncase \"$edge\" in\n  ''|127.*|::1) ;;\n  *) public=1 ;;\nesac\n\n# Shared only by Caddy and OpenClaw. Public requests never receive this key.\nkey=/local-ingress/key\nif [ ! -s \"$key\" ]; then\n  pending=$(mktemp /local-ingress/key.XXXXXX)\n  od -An -N32 -tx1 /dev/urandom | tr -d ' \\n' > \"$pending\"\n  chmod 0444 \"$pending\"\n  ln \"$pending\" \"$key\" || test -s \"$key\"\n  rm -f \"$pending\"\nfi\nif [ \"$public\" -eq 0 ]; then\n  ASSISTANT_LOCAL_KEY=$(cat \"$key\")\n  case \"$ASSISTANT_LOCAL_KEY\" in\n    ''|*[!0-9a-f]*) echo 'Invalid local browser handoff key.' >&2; exit 1 ;;\n  esac\n  test \"${#ASSISTANT_LOCAL_KEY}\" -eq 64\n  export ASSISTANT_LOCAL_KEY\nfi\n\n{\n  printf '%s\\n' '{' 'admin off' 'auto_https off' '}'\n  printf '%s\\n' '(local_entry) {'\n  if [ \"$public\" -eq 0 ]; then\n    printf '%s\\n' 'respond @crossSite 403' 'handle @entry {' 'reverse_proxy 127.0.0.1:80 {' \\\n      'rewrite /_microstacks/local-owner' 'import canonical' \\\n      'header_up X-Assistant-Local-Key {$ASSISTANT_LOCAL_KEY}' \\\n      'header_up X-Assistant-Local-Host {http.request.hostport}' '}' '}'\n  fi\n  printf '%s\\n' '}'\n  printf '%s\\n' '(http_entry) {'\n  if [ \"$public\" -eq 1 ]; then\n    # OpenClaw authenticates remote browsers after native device pairing.\n    printf '%s\\n' 'import assistant'\n  else\n    printf '%s\\n' \\\n      '@loopback expression `{http.request.host}.matches(\"^(localhost|::1|127[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3})$\")`' \\\n      'handle @loopback {' 'import assistant' '}' \\\n      'handle {' 'respond \"Open the assigned loopback IP.\" 421' '}'\n  fi\n  printf '%s\\n' '}'\n  printf '%s' \"$ASSISTANT_CADDYFILE\" | base64 -d\n} > /tmp/assistant.Caddyfile\n\nexec caddy run --config /tmp/assistant.Caddyfile --adapter caddyfile\n"
+    "/etc/microstacks/assistant-router/start-router.sh"
   ],
   "env": [
     {
       "key": "com.microstacks.block.bind",
       "value": "true"
-    },
-    {
-      "key": "ASSISTANT_CADDYFILE",
-      "value": "KGNhbm9uaWNhbCkgewoJaGVhZGVyX3VwIEhvc3QgMTI3LjAuMC4xCgloZWFkZXJfdXAgT3JpZ2luIGh0dHA6Ly8xMjcuMC4wLjEKCSMgRG8gbm90IHByZXNlbnQgdGhlIHByaXZhdGUgT3ZlcmxheSBob3AgYXMgYW4gaWRlbnRpdHktYmVhcmluZyBwcm94eS4KCWhlYWRlcl91cCAtWC1Gb3J3YXJkZWQtRm9yCgloZWFkZXJfdXAgLVgtRm9yd2FyZGVkLUhvc3QKCWhlYWRlcl91cCAtWC1Gb3J3YXJkZWQtUHJvdG8KCWhlYWRlcl91cCAtWC1Gb3J3YXJkZWQtKgoJaGVhZGVyX3VwIC1YLVJlYWwtSVAKCWhlYWRlcl91cCAtRm9yd2FyZGVkCgloZWFkZXJfdXAgLUF1dGhvcml6YXRpb24KCSMgT3ZlcmxheSBzZWxlY3RzIHRoZSBIVFRQIGRlc3RpbmF0aW9uIHdoZW4gaXQgb3BlbnMgdGhlIHR1bm5lbC4KCXRyYW5zcG9ydCBodHRwIHsKCQlrZWVwYWxpdmUgb2ZmCgl9Cn0KCihzdHJpcF9sb2NhbF9jbGFpbSkgewoJaGVhZGVyX3VwIC1YLUFzc2lzdGFudC1Mb2NhbC1LZXkKCWhlYWRlcl91cCAtWC1Bc3Npc3RhbnQtTG9jYWwtSG9zdAp9CgooYXNzaXN0YW50KSB7CglAb3BlcmF0b3JQYWlyaW5nIHBhdGggL19taWNyb3N0YWNrcy9vcGVyYXRvci1vd25lcgoJQGZvcmVpZ25PcmlnaW4gZXhwcmVzc2lvbiBge2h0dHAucmVxdWVzdC5oZWFkZXIuT3JpZ2lufSAhPSAiIiAmJiB7aHR0cC5yZXF1ZXN0LmhlYWRlci5PcmlnaW59ICE9ICh7aHR0cC5yZXF1ZXN0LnNjaGVtZX0gKyAiOi8vIiArIHtodHRwLnJlcXVlc3QuaG9zdHBvcnR9KWAKCUBjcm9zc1NpdGUgaGVhZGVyIFNlYy1GZXRjaC1TaXRlIGNyb3NzLXNpdGUKCglAZW50cnkgewoJCW1ldGhvZCBHRVQKCQlwYXRoIC8KCQlub3QgaGVhZGVyIFVwZ3JhZGUgd2Vic29ja2V0Cgl9Cglyb3V0ZSB7CgkJcmVzcG9uZCBAb3BlcmF0b3JQYWlyaW5nIDQwNAoJCXJlc3BvbmQgQGZvcmVpZ25PcmlnaW4gNDAzCgkJaW1wb3J0IGxvY2FsX2VudHJ5CgkJaGFuZGxlIHsKCQkJcmV2ZXJzZV9wcm94eSAxMjcuMC4wLjE6ODAgewoJCQkJaW1wb3J0IGNhbm9uaWNhbAoJCQkJaW1wb3J0IHN0cmlwX2xvY2FsX2NsYWltCgkJCX0KCQl9Cgl9Cn0KCjo4MCB7CglpbXBvcnQgaHR0cF9lbnRyeQp9Cg=="
     }
   ],
   "endpoints": [
@@ -28,15 +23,18 @@
       "protocol": "tcp"
     }
   ],
-  "volumes": [
-    {
-      "type": "volume",
-      "source": "personal-assistant-local-ingress",
-      "target": "/local-ingress"
-    }
-  ],
   "mode": "relative",
   "health": {
     "disabled": true
-  }
+  },
+  "configs": [
+    {
+      "source": "./ingress/Caddyfile",
+      "target": "/etc/microstacks/assistant-router/Caddyfile"
+    },
+    {
+      "source": "./ingress/start-router.sh",
+      "target": "/etc/microstacks/assistant-router/start-router.sh"
+    }
+  ]
 }

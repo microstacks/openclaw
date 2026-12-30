@@ -1,0 +1,42 @@
+{
+  "gateway": {
+    "mode": "local",
+    "bind": "loopback",
+    "port": 18789,
+    "auth": { "mode": "none" },
+    "tls": { "enabled": false },
+    "controlUi": {
+      "enabled": true,
+      "allowedOrigins": ["http://127.0.0.1"]
+    },
+    "http": { "endpoints": { "chatCompletions": { "enabled": false } } },
+    "terminal": { "enabled": false },
+    "publicOrigin": "http://127.0.0.1"
+  },
+  "database": {
+    "engine": "postgres",
+    "postgres": {
+      "connection": { "source": "file", "provider": "microstacks-postgres", "id": "value" }
+    }
+  },
+  "secrets": {
+    "providers": {
+      "microstacks-postgres": {
+        "source": "file",
+        "mode": "singleValue",
+        "path": "/database-credentials/dsn"
+      }
+    }
+  },
+  "agents": {
+    "defaults": { "thinkingDefault": "off", "maxConcurrent": 1 }
+  },
+  "tools": {
+    "allow": ["ls", "read", "write", "edit", "web_search", "web_fetch"],
+    "fs": { "workspaceOnly": true },
+    "exec": { "mode": "deny" },
+    "elevated": { "enabled": false },
+    "deny": ["apply_patch"]
+  },
+  "browser": { "enabled": false }
+}

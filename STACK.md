@@ -2,8 +2,8 @@
 
 # Personal AI Assistant
 
-OpenClaw handles chat, provider sign-in, and model selection. Gmail and
-Google Calendar are optional connections through Composio MCP.
+OpenClaw handles chat, provider sign-in, and model selection. The stack
+uses stock OpenClaw and the private pgvector database.
 
 ```text
 Caddy router
@@ -13,73 +13,32 @@ Caddy router
 
 ## Deploy
 
-On a Mac with Sandbox, deploy directly from GitHub:
+On a Mac with Sandbox and a Stack version that supports file configs, deploy
+directly from GitHub:
 
 ```sh
 stack deploy github.com/microstacks/personal-assistant
 ```
 
-Open the assigned loopback IP. On a Mac, find it with
-`dscacheutil -q host -a name personal-assistant.microstacks.local`. Use the
-numeric IP, not the `.local` name, for HTTP. To use a fixed loopback address,
-pass `127.0.0.1` as the deploy target. A loopback deployment uses plain HTTP.
-Open the root URL: the router supplies a one-time
-OpenClaw browser pairing grant. No password, Gateway token, or terminal
-pairing command is needed.
+Stack mounts the non-secret OpenClaw config from the deployed GitHub commit
+and waits for the pgvector endpoint before launching the image's stock
+entrypoint. The Gateway arguments select loopback HTTP with no token. The
+config mount is read-only: change stack-managed settings in
+`openclaw/openclaw.json` and redeploy. Provider credentials, workspace files,
+and database state are kept separately from that config.
 
-## Droplet Access
+Open [personal-assistant.microstacks.local](http://personal-assistant.microstacks.local).
+The router redirects to the assigned numeric loopback IP so the browser can
+use OpenClaw over plain HTTP. No Gateway token or StackHub account is needed.
 
-To listen on all interfaces:
-
-```sh
-stack deploy github.com/microstacks/personal-assistant 0.0.0.0
-```
-
-Open `http://PUBLIC_IPV4` or a DNS name that points to the host. Only TCP port
-80 is used, and no host or certificate configuration is required. HTTP does
-not encrypt credentials or chat traffic; use it on a trusted network or
-restrict port 80 to your own IP at the firewall.
-
-For a new browser, run this on the Droplet to issue a single-use OpenClaw
-pairing link. Use the exact HTTP address you will open in the browser.
-
-```sh
-SERVICE=$(sudo docker service ls --filter 'label=com.microstacks.vector.map=personal-assistant.microstacks.local' --filter 'label=com.microstacks.block.path=/' --filter 'label=com.microstacks.block.type=component' --format '{{.Name}}')
-TASK=$(sudo docker ps --filter "label=com.docker.swarm.service.name=$SERVICE" --format '{{.ID}}')
-sudo docker exec -u node "$TASK" node /home/node/.openclaw/policies/microstacks-local-ingress/owner-link.mjs http://DROPLET_IP
-```
-
-Open the printed link privately. On subsequent visits, use the plain address:
-the same browser profile reconnects without a username, password, or Gateway
-secret. Generate a new link for a different browser profile.
+This token-free deployment only supports loopback ingress. Do not use
+`0.0.0.0` or a public IP as the deploy target.
 
 ## First Connection
 
 Open the assistant at the deployed URL. In OpenClaw, go to **Settings >
 Models > Add account**, choose **OpenAI** and its **Codex** sign-in option,
 then select a model in Chat. See [provider connections](docs/provider-connections.md).
-
-## Connect Calendar and Gmail
-
-Keep the SSH tunnel open and sign in to **Composio** from **Settings > MCP**
-in the OpenClaw Control UI. In a private chat, ask "Show my calendar for
-tomorrow" or "Summarize my latest unread Gmail threads." Open the corresponding
-Composio connection link, choose your Google account, and approve the requested
-access. Then ask again. Connecting Composio does not itself connect your Gmail
-or Calendar account.
-
-Composio provides the Google OAuth app. You do not need to register one,
-configure a redirect with Google, or provide an API key to the stack. The
-connection belongs to this single-operator Gateway; do not share it with
-untrusted users. Composio is a hosted service, and tool results can be sent to
-the model provider selected for the chat.
-
-Review the consent screen before connecting Gmail: the default [Composio Gmail
-grant](https://docs.composio.dev/toolkits/gmail#scopes) gives Composio full
-mailbox access. The stack only lets OpenClaw search and read mail, read events,
-and check availability. It blocks sending, deleting, and creating events.
-To disconnect a Google account, remove it in Composio or revoke its grant
-in your Google Account.
 
 ## Tools
 
@@ -102,18 +61,14 @@ OpenClaw can use that same database for semantic memory search. No separate
 vector database or database password is needed at deployment time.
 
 Keep both the `personal-assistant-postgres` and `personal-assistant-agent`
-volumes. The agent volume still holds the workspace, local configuration,
+volumes. The agent volume holds the workspace, provider credentials,
 and the database anchors. The database credential volume is
 `personal-assistant-postgres-secret`.
 
-An existing SQLite installation stays on SQLite by default, with the
-PostgreSQL connection ready for an offline migration. Back up its agent
-volume, stop the old deployment, and set `ASSISTANT_MIGRATE_POSTGRES=1` in
-the root `.block` in a local checkout before redeploying. Before the Gateway
-starts, it runs OpenClaw Doctor and the native SQLite-to-PostgreSQL port
-command. Neither the redeploy nor the migration requires deleting volumes.
-See the [PostgreSQL operator guide](https://docs.openclaw.ai/gateway/postgresql)
-for requirements and recovery.
+The mounted config selects PostgreSQL. For an existing SQLite deployment,
+back up its state and run OpenClaw's offline migration before switching it to
+this stack. See the [PostgreSQL operator guide](https://docs.openclaw.ai/gateway/postgresql).
+Do not delete volumes to switch engines.
 
 ## Update and Verify
 
@@ -128,6 +83,5 @@ Back up `personal-assistant-agent`. If you previously ran the bundled n8n,
 keep its database, state, and credentials volumes. Deploying the separate stack
 does not import those volumes or workflows automatically.
 
-Run `python3 -m unittest discover -s tests` to check the manifests. On the
-Droplet, verify pairing, send a message using a connected provider, and select
-a different model in a second session.
+Run `python3 -m unittest discover -s tests` to check the manifests. Open the
+loopback URL, sign in to a model provider, and send a message from Chat.

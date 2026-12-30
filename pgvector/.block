@@ -15,8 +15,7 @@
     "/bin/sh"
   ],
   "args": [
-    "-ec",
-    "set -eu\numask 077\n\nrandom_secret() {\n  if [ ! -s \"$1\" ]; then\n    pending=$(mktemp \"$1.XXXXXX\")\n    od -An -N32 -tx1 /dev/urandom | tr -d ' \\n' > \"$pending\"\n    mv \"$pending\" \"$1\"\n  fi\n}\n\nadmin_password=$POSTGRES_PASSWORD_FILE\nruntime_password=/var/lib/postgresql/data/runtime-password\nif [ -s \"$PGDATA/PG_VERSION\" ] && { [ ! -s \"$admin_password\" ] || [ ! -s \"$runtime_password\" ]; }; then\n  echo 'The Postgres volume is missing its original credentials. Restore the matching volume before starting.' >&2\n  exit 1\nfi\nrandom_secret \"$admin_password\"\nrandom_secret \"$runtime_password\"\nchown postgres:postgres \"$runtime_password\"\n\n# OpenClaw requires a private, single-link file owned by its node user.\nchown 1000:1000 /database-credentials\nchmod 0700 /database-credentials\ndsn=$(mktemp /database-credentials/dsn.XXXXXX)\nprintf 'postgresql://openclaw_runtime:%s@127.0.0.1:5432/openclaw?sslmode=disable\\n' \\\n  \"$(cat \"$runtime_password\")\" > \"$dsn\"\nchown 1000:1000 \"$dsn\"\nchmod 0600 \"$dsn\"\nmv \"$dsn\" /database-credentials/dsn\n\nprintf '%s' \"$ASSISTANT_POSTGRES_INIT\" | base64 -d > /docker-entrypoint-initdb.d/10-openclaw.sh\nchmod 0444 /docker-entrypoint-initdb.d/10-openclaw.sh\nexec docker-entrypoint.sh postgres\n"
+    "/etc/microstacks/pgvector/start.sh"
   ],
   "endpoints": [
     {
@@ -40,10 +39,6 @@
     {
       "key": "POSTGRES_PASSWORD_FILE",
       "value": "/var/lib/postgresql/data/admin-password"
-    },
-    {
-      "key": "ASSISTANT_POSTGRES_INIT",
-      "value": "ZXhwb3J0IE9QRU5DTEFXX1JVTlRJTUVfUEFTU1dPUkQKT1BFTkNMQVdfUlVOVElNRV9QQVNTV09SRD0kKGNhdCAvdmFyL2xpYi9wb3N0Z3Jlc3FsL2RhdGEvcnVudGltZS1wYXNzd29yZCkKcHNxbCAtLXVzZXJuYW1lICIkUE9TVEdSRVNfVVNFUiIgLS1kYm5hbWUgIiRQT1NUR1JFU19EQiIgLS1zZXQgT05fRVJST1JfU1RPUD0xIDw8J1NRTCcKXGdldGVudiBydW50aW1lX3Bhc3N3b3JkIE9QRU5DTEFXX1JVTlRJTUVfUEFTU1dPUkQKQ1JFQVRFIFJPTEUgb3BlbmNsYXdfcnVudGltZSBMT0dJTiBOT1NVUEVSVVNFUiBOT0NSRUFURURCIE5PQ1JFQVRFUk9MRSBOT1JFUExJQ0FUSU9OIFBBU1NXT1JEIDoncnVudGltZV9wYXNzd29yZCc7ClJFVk9LRSBBTEwgT04gREFUQUJBU0Ugb3BlbmNsYXcgRlJPTSBQVUJMSUM7CkdSQU5UIENPTk5FQ1QsIENSRUFURSwgVEVNUE9SQVJZIE9OIERBVEFCQVNFIG9wZW5jbGF3IFRPIG9wZW5jbGF3X3J1bnRpbWU7CkNSRUFURSBFWFRFTlNJT04gdW5hY2NlbnQgV0lUSCBTQ0hFTUEgcHVibGljOwpDUkVBVEUgRVhURU5TSU9OIHBnX3RyZ20gV0lUSCBTQ0hFTUEgcHVibGljOwpDUkVBVEUgRVhURU5TSU9OIHZlY3RvciBXSVRIIFNDSEVNQSBwdWJsaWM7CkdSQU5UIFVTQUdFIE9OIFNDSEVNQSBwdWJsaWMgVE8gb3BlbmNsYXdfcnVudGltZTsKU1FMCnVuc2V0IE9QRU5DTEFXX1JVTlRJTUVfUEFTU1dPUkQK"
     }
   ],
   "volumes": [
@@ -56,6 +51,16 @@
       "type": "volume",
       "source": "personal-assistant-postgres-secret",
       "target": "/database-credentials"
+    }
+  ],
+  "configs": [
+    {
+      "source": "./start.sh",
+      "target": "/etc/microstacks/pgvector/start.sh"
+    },
+    {
+      "source": "./init.sh",
+      "target": "/docker-entrypoint-initdb.d/10-openclaw.sh"
     }
   ]
 }

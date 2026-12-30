@@ -1,6 +1,0 @@
-{
-  "id": "microstacks-local-ingress",
-  "name": "Microstacks Local Ingress",
-  "activation": { "onStartup": true },
-  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
-}

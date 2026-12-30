@@ -15,30 +15,15 @@
 	}
 }
 
-(strip_local_claim) {
-	header_up -X-Assistant-Local-Key
-	header_up -X-Assistant-Local-Host
-}
-
 (assistant) {
-	@operatorPairing path /_microstacks/operator-owner
 	@foreignOrigin expression `{http.request.header.Origin} != "" && {http.request.header.Origin} != ({http.request.scheme} + "://" + {http.request.hostport})`
 	@crossSite header Sec-Fetch-Site cross-site
 
-	@entry {
-		method GET
-		path /
-		not header Upgrade websocket
-	}
 	route {
-		respond @operatorPairing 404
 		respond @foreignOrigin 403
-		import local_entry
-		handle {
-			reverse_proxy 127.0.0.1:80 {
-				import canonical
-				import strip_local_claim
-			}
+		respond @crossSite 403
+		reverse_proxy 127.0.0.1:80 {
+			import canonical
 		}
 	}
 }

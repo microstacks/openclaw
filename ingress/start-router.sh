@@ -7,46 +7,42 @@ case "$edge" in
   *) public=1 ;;
 esac
 
-# Shared only by Caddy and OpenClaw. Public requests never receive this key.
-key=/local-ingress/key
-if [ ! -s "$key" ]; then
-  pending=$(mktemp /local-ingress/key.XXXXXX)
-  od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$pending"
-  chmod 0444 "$pending"
-  ln "$pending" "$key" || test -s "$key"
-  rm -f "$pending"
-fi
-if [ "$public" -eq 0 ]; then
-  ASSISTANT_LOCAL_KEY=$(cat "$key")
-  case "$ASSISTANT_LOCAL_KEY" in
-    ''|*[!0-9a-f]*) echo 'Invalid local browser handoff key.' >&2; exit 1 ;;
-  esac
-  test "${#ASSISTANT_LOCAL_KEY}" -eq 64
-  export ASSISTANT_LOCAL_KEY
-fi
+local_domain=${DOMAIN:-personal-assistant.microstacks.local}
+case "$local_domain" in
+  *[!a-zA-Z0-9.-]*|.*|*..*) echo 'Invalid local hostname.' >&2; exit 1 ;;
+esac
+case "$edge" in
+  '')
+    # Match Overlay's default address for this DNS name when there is no target override.
+    if command -v sha256sum >/dev/null 2>&1; then
+      hash=$(printf '%s' "${local_domain%.local}" | sha256sum)
+    else
+      hash=$(printf '%s' "${local_domain%.local}" | shasum -a 256)
+    fi
+    first=$(printf '%.2s' "$hash")
+    rest=${hash#??}
+    second=$(printf '%.2s' "$rest")
+    loopback="127.$((0x$first + 1)).$((0x$second)).1"
+    ;;
+  127.*) loopback=$edge ;;
+  ::1) loopback='[::1]' ;;
+esac
 
 {
   printf '%s\n' '{' 'admin off' 'auto_https off' '}'
-  printf '%s\n' '(local_entry) {'
-  if [ "$public" -eq 0 ]; then
-    printf '%s\n' 'respond @crossSite 403' 'handle @entry {' 'reverse_proxy 127.0.0.1:80 {' \
-      'rewrite /_microstacks/local-owner' 'import canonical' \
-      'header_up X-Assistant-Local-Key {$ASSISTANT_LOCAL_KEY}' \
-      'header_up X-Assistant-Local-Host {http.request.hostport}' '}' '}'
-  fi
-  printf '%s\n' '}'
   printf '%s\n' '(http_entry) {'
   if [ "$public" -eq 1 ]; then
-    # OpenClaw authenticates remote browsers after native device pairing.
-    printf '%s\n' 'import assistant'
+    printf '%s\n' 'respond "Personal Assistant only supports loopback deployments." 403'
   else
+    # Numeric loopback gives the browser a secure context over plain HTTP.
+    printf '%s\n' "@localDomain host $local_domain" "redir @localDomain http://$loopback{uri} 307"
     printf '%s\n' \
       '@loopback expression `{http.request.host}.matches("^(localhost|::1|127[.][0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3})$")`' \
       'handle @loopback {' 'import assistant' '}' \
-      'handle {' 'respond "Open the assigned loopback IP." 421' '}'
+      'handle {' 'respond "Unrecognized local hostname." 421' '}'
   fi
   printf '%s\n' '}'
-  printf '%s' "$ASSISTANT_CADDYFILE" | base64 -d
+  cat /etc/microstacks/assistant-router/Caddyfile
 } > /tmp/assistant.Caddyfile
 
 exec caddy run --config /tmp/assistant.Caddyfile --adapter caddyfile

@@ -29,6 +29,4 @@ chown 1000:1000 "$dsn"
 chmod 0600 "$dsn"
 mv "$dsn" /database-credentials/dsn
 
-printf '%s' "$ASSISTANT_POSTGRES_INIT" | base64 -d > /docker-entrypoint-initdb.d/10-openclaw.sh
-chmod 0444 /docker-entrypoint-initdb.d/10-openclaw.sh
 exec docker-entrypoint.sh postgres
