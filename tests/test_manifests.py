@@ -2,10 +2,7 @@
 # Author: Ashish Thakwani
 
 import json
-import os
 from pathlib import Path
-import subprocess
-from tempfile import TemporaryDirectory
 import unittest
 
 
@@ -67,20 +64,12 @@ class AssistantStack(unittest.TestCase):
     def test_only_the_router_exposes_ingress_ports(self):
         router = load(".stack")
         self.assertEqual(router["endpoints"], [{"port": 80, "protocol": "tcp"}])
-        self.assertEqual(router["args"], ["/etc/microstacks/assistant-router/start-router.sh"])
+        self.assertEqual(router["command"], ["caddy"])
+        target = "/etc/microstacks/assistant-router/Caddyfile"
+        self.assertEqual(router["args"], ["run", "--config", target, "--adapter", "caddyfile"])
         self.assertNotIn("volumes", router)
-        self.assertEqual(router["configs"], [
-            {"source": f"./ingress/{name}", "target": f"/etc/microstacks/assistant-router/{name}"}
-            for name in ("Caddyfile", "start-router.sh")
-        ])
-        caddyfile = (ROOT / "ingress/Caddyfile").read_bytes()
-        self.assertNotIn(b"forward_auth", caddyfile)
-        self.assertNotIn(b"model-setup", caddyfile)
-        self.assertIn(b"reverse_proxy 127.0.0.1:80", caddyfile)
-        self.assertIn(b"header_up -X-Forwarded-For", caddyfile)
-        self.assertNotIn(b"/_microstacks/", caddyfile)
-        self.assertNotIn(b"X-Assistant-Local-", caddyfile)
-        self.assertIn(b"respond @crossSite 403", caddyfile)
+        self.assertEqual(router["configs"], [{"source": "./ingress/Caddyfile", "target": target}])
+        self.assertNotIn("ASSISTANT_CADDYFILE", environment(router))
         self.assertNotIn("ASSISTANT_PUBLIC_CADDYFILE", environment(router))
         components = {path for path, spec in self.files.items() if spec["type"] == "component"}
         self.assertEqual(components, {"/"})
@@ -91,36 +80,16 @@ class AssistantStack(unittest.TestCase):
             for volume in spec.get("volumes", []):
                 self.assertEqual(volume["type"], "volume")
 
-    def test_router_redirects_to_loopback_and_rejects_nonlocal_ingress(self):
-        with TemporaryDirectory() as temp:
-            directory = Path(temp)
-            caddyfile = directory / "Caddyfile"
-            script = ((ROOT / "ingress/start-router.sh").read_text()
-                      .replace("/tmp/assistant.Caddyfile", str(caddyfile))
-                      .replace("/etc/microstacks/assistant-router/Caddyfile", str(ROOT / "ingress/Caddyfile"))
-                      .replace(f'exec caddy run --config {caddyfile} --adapter caddyfile', 'exit 0'))
-            addresses = {"": "127.76.4.1", "127.0.0.1": "127.0.0.1",
-                         "127.0.9.1": "127.0.9.1", "::1": "[::1]",
-                         "0.0.0.0": None, "192.0.2.5": None}
-            for edge, loopback in addresses.items():
-                with self.subTest(edge=edge):
-                    env = {**os.environ, "DOMAIN": "personal-assistant.microstacks.local",
-                           "com.microstacks.edge.address": edge}
-                    subprocess.run(["sh", "-ec", script], env=env, check=True, capture_output=True)
-                    config = caddyfile.read_text()
-                    self.assertIn("auto_https off", config)
-                    self.assertNotIn("redir https://", config)
-                    self.assertNotIn("issuer acme", config)
-                    self.assertNotIn("basic_auth", config)
-                    if loopback:
-                        self.assertIn("handle @loopback {\nimport assistant", config)
-                        self.assertIn("@localDomain host personal-assistant.microstacks.local", config)
-                        self.assertIn(f"redir @localDomain http://{loopback}{{uri}} 307", config)
-                    else:
-                        self.assertIn('respond "Personal Assistant only supports loopback deployments." 403', config)
-                        self.assertNotIn("import assistant", config)
-                        self.assertNotIn("@localDomain", config)
-                    self.assertNotIn("local-owner", config)
+    def test_router_serves_http_without_redirect_or_forwarding_headers(self):
+        config = (ROOT / "ingress/Caddyfile").read_text()
+        self.assertIn("auto_https off", config)
+        self.assertIn("reverse_proxy 127.0.0.1:80", config)
+        self.assertNotRegex(config, r"(?m)^\s*redir\b")
+        for header in ("Forwarded", "X-Forwarded-*", "X-Real-IP"):
+            self.assertIn(f"header_up -{header}", config)
+        self.assertNotRegex(config, r"(?m)^\s*header_up\s+[^-]")
+        for matcher in ("publicEdge", "foreignHost", "foreignOrigin", "crossSite"):
+            self.assertRegex(config, rf"respond @{matcher}\b[^\n]*403")
 
     def test_native_chat_has_no_injected_provider_or_default(self):
         root = self.files["/"]
@@ -148,7 +117,7 @@ class AssistantStack(unittest.TestCase):
         self.assertEqual(root["endpoints"], [{"port": config["gateway"]["port"], "virtual": 80, "protocol": "tcp"}])
         self.assertTrue(config["gateway"]["controlUi"]["enabled"])
         self.assertEqual(config["gateway"]["controlUi"]["allowedOrigins"],
-                         ["http://127.0.0.1"])
+                         ["http://personal-assistant.microstacks.local", "http://127.0.0.1"])
         self.assertFalse(config["gateway"]["http"]["endpoints"]["chatCompletions"]["enabled"])
         self.assertEqual(root["command"], ["tini", "-s", "--", "node", "/app/docker-entrypoint.mjs"])
         self.assertEqual(root["args"], [

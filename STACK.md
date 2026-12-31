@@ -28,11 +28,13 @@ config mount is read-only: change stack-managed settings in
 and database state are kept separately from that config.
 
 Open [personal-assistant.microstacks.local](http://personal-assistant.microstacks.local).
-The router redirects to the assigned numeric loopback IP so the browser can
-use OpenClaw over plain HTTP. No Gateway token or StackHub account is needed.
+The router serves the address directly over HTTP and does not change the hostname.
+No Gateway token or StackHub account is needed.
 
-This token-free deployment only supports loopback ingress. Do not use
-`0.0.0.0` or a public IP as the deploy target.
+Stack mounts `ingress/Caddyfile` as a read-only config from the same revision as
+the stack. Caddy has no data volume. It strips proxy attribution headers before
+passing requests to OpenClaw. This token-free deployment is for loopback only;
+do not use `0.0.0.0` or a public IP as the deploy target.
 
 ## First Connection
 

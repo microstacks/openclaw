@@ -7,7 +7,7 @@
     "tls": { "enabled": false },
     "controlUi": {
       "enabled": true,
-      "allowedOrigins": ["http://127.0.0.1"]
+      "allowedOrigins": ["http://personal-assistant.microstacks.local", "http://127.0.0.1"]
     },
     "http": { "endpoints": { "chatCompletions": { "enabled": false } } },
     "terminal": { "enabled": false },

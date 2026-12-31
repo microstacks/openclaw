@@ -6,10 +6,14 @@
     "version": "2"
   },
   "command": [
-    "/bin/sh"
+    "caddy"
   ],
   "args": [
-    "/etc/microstacks/assistant-router/start-router.sh"
+    "run",
+    "--config",
+    "/etc/microstacks/assistant-router/Caddyfile",
+    "--adapter",
+    "caddyfile"
   ],
   "env": [
     {
@@ -31,10 +35,6 @@
     {
       "source": "./ingress/Caddyfile",
       "target": "/etc/microstacks/assistant-router/Caddyfile"
-    },
-    {
-      "source": "./ingress/start-router.sh",
-      "target": "/etc/microstacks/assistant-router/start-router.sh"
     }
   ]
 }
