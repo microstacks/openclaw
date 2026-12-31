@@ -7,7 +7,8 @@
     "tls": { "enabled": false },
     "controlUi": {
       "enabled": true,
-      "allowedOrigins": ["http://${MICROSTACKS_DEPLOY_HOST}"]
+      "allowedOrigins": ["http://${MICROSTACKS_DEPLOY_HOST}"],
+      "dangerouslyAllowHostHeaderOriginFallback": true
     },
     "http": { "endpoints": { "chatCompletions": { "enabled": false } } },
     "terminal": { "enabled": false }

@@ -31,15 +31,17 @@ Open [openclaw.microstacks.local](http://openclaw.microstacks.local).
 The router serves the address directly over HTTP and does not change the hostname.
 No Gateway token or StackHub account is needed.
 
-Pass a custom `.local` name or a loopback IP as the second argument to
-`stack deploy` and open that address instead. Caddy and OpenClaw use the same
-deploy host to enforce the browser origin; neither needs a hostname configured
-in the stack definition.
+Pass a custom `.local` name or a specific IP as the second argument to
+`stack deploy` and open that address instead. On a Droplet, use
+`stack deploy github.com/microstacks/openclaw 0.0.0.0` to listen on all interfaces,
+then open the Droplet's IP over HTTP. Caddy checks the browser origin against
+the requested host, and OpenClaw accepts that same origin. No browser-facing
+hostname needs to be configured in the stack definition.
 
 Stack mounts `ingress/Caddyfile` as a read-only config from the same revision as
 the stack. Caddy has no data volume. It strips proxy attribution headers before
-passing requests to OpenClaw. This token-free deployment is for loopback only;
-do not use `0.0.0.0` or a public IP as the deploy target.
+passing requests to OpenClaw over its private virtual endpoint. Access through
+Caddy does not require a password or gateway token, including on a public bind.
 
 ## First Connection
 
@@ -91,4 +93,4 @@ keep its database, state, and credentials volumes. Deploying the separate stack
 does not import those volumes or workflows automatically.
 
 Run `python3 -m unittest discover -s tests` to check the manifests. Open the
-loopback URL, sign in to a model provider, and send a message from Chat.
+deployed URL, sign in to a model provider, and send a message from Chat.

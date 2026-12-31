@@ -90,8 +90,10 @@ class AssistantStack(unittest.TestCase):
         for header in ("Forwarded", "X-Forwarded-*", "X-Real-IP"):
             self.assertIn(f"header_up -{header}", config)
         self.assertNotRegex(config, r"(?m)^\s*header_up\s+[^-]")
-        for matcher in ("publicEdge", "foreignOrigin", "crossSite"):
+        for matcher in ("foreignOrigin", "crossSite"):
             self.assertRegex(config, rf"respond @{matcher}\b[^\n]*403")
+        self.assertIn('"{$com.microstacks.edge.address}" == "0.0.0.0"', config)
+        self.assertNotIn("only supports loopback", config)
 
     def test_native_chat_has_no_injected_provider_or_default(self):
         root = self.files["/"]
@@ -121,7 +123,7 @@ class AssistantStack(unittest.TestCase):
         self.assertEqual(config["gateway"]["controlUi"]["allowedOrigins"],
                          ["http://${MICROSTACKS_DEPLOY_HOST}"])
         self.assertNotIn("publicOrigin", config["gateway"])
-        self.assertNotIn("dangerouslyAllowHostHeaderOriginFallback", config["gateway"]["controlUi"])
+        self.assertTrue(config["gateway"]["controlUi"]["dangerouslyAllowHostHeaderOriginFallback"])
         self.assertFalse(config["gateway"]["http"]["endpoints"]["chatCompletions"]["enabled"])
         self.assertEqual(root["command"], ["tini", "-s", "--", "node", "/app/docker-entrypoint.mjs"])
         self.assertEqual(root["args"], [
