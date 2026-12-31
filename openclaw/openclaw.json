@@ -7,11 +7,10 @@
     "tls": { "enabled": false },
     "controlUi": {
       "enabled": true,
-      "allowedOrigins": ["http://personal-assistant.microstacks.local", "http://127.0.0.1"]
+      "allowedOrigins": ["http://${MICROSTACKS_DEPLOY_HOST}"]
     },
     "http": { "endpoints": { "chatCompletions": { "enabled": false } } },
-    "terminal": { "enabled": false },
-    "publicOrigin": "http://127.0.0.1"
+    "terminal": { "enabled": false }
   },
   "database": {
     "engine": "postgres",

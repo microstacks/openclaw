@@ -83,12 +83,14 @@ class AssistantStack(unittest.TestCase):
     def test_router_serves_http_without_redirect_or_forwarding_headers(self):
         config = (ROOT / "ingress/Caddyfile").read_text()
         self.assertIn("auto_https off", config)
-        self.assertIn("reverse_proxy 127.0.0.1:80", config)
+        self.assertIn("reverse_proxy @deployHost 127.0.0.1:80", config)
+        self.assertIn("{env.MICROSTACKS_DEPLOY_HOST}", config)
+        self.assertRegex(config, r"(?m)^\s+respond 403$")
         self.assertNotRegex(config, r"(?m)^\s*redir\b")
         for header in ("Forwarded", "X-Forwarded-*", "X-Real-IP"):
             self.assertIn(f"header_up -{header}", config)
         self.assertNotRegex(config, r"(?m)^\s*header_up\s+[^-]")
-        for matcher in ("publicEdge", "foreignHost", "foreignOrigin", "crossSite"):
+        for matcher in ("publicEdge", "foreignOrigin", "crossSite"):
             self.assertRegex(config, rf"respond @{matcher}\b[^\n]*403")
 
     def test_native_chat_has_no_injected_provider_or_default(self):
@@ -117,7 +119,9 @@ class AssistantStack(unittest.TestCase):
         self.assertEqual(root["endpoints"], [{"port": config["gateway"]["port"], "virtual": 80, "protocol": "tcp"}])
         self.assertTrue(config["gateway"]["controlUi"]["enabled"])
         self.assertEqual(config["gateway"]["controlUi"]["allowedOrigins"],
-                         ["http://personal-assistant.microstacks.local", "http://127.0.0.1"])
+                         ["http://${MICROSTACKS_DEPLOY_HOST}"])
+        self.assertNotIn("publicOrigin", config["gateway"])
+        self.assertNotIn("dangerouslyAllowHostHeaderOriginFallback", config["gateway"]["controlUi"])
         self.assertFalse(config["gateway"]["http"]["endpoints"]["chatCompletions"]["enabled"])
         self.assertEqual(root["command"], ["tini", "-s", "--", "node", "/app/docker-entrypoint.mjs"])
         self.assertEqual(root["args"], [
